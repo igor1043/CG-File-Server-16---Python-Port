@@ -6,7 +6,6 @@ set "APP_NAME=Server16Python"
 set "WORKPATH=build\pyinstaller"
 set "DISTPATH=dist"
 set "OVERLAY_DLL=bin\cgfs16_overlay.dll"
-set "INJECTOR_EXE=bin\cgfs16_inject.exe"
 set "FIFA_LIBRARY=bin\FifaLibrary16.dll"
 set "NARRATION_DLL=bin\fifa16_narration.dll"
 set "CAMERA_DLL=bin\server16_first_person_v14.dll"
@@ -28,8 +27,6 @@ call :build_cpp_helpers
 if errorlevel 1 exit /b 1
 
 call :require_file "%OVERLAY_DLL%" "Overlay DLL"
-if errorlevel 1 exit /b 1
-call :require_file "%INJECTOR_EXE%" "Overlay injector"
 if errorlevel 1 exit /b 1
 call :require_file "%FIFA_LIBRARY%" "FIFA database library"
 if errorlevel 1 exit /b 1
@@ -115,17 +112,6 @@ if errorlevel 1 (
 echo [OK] cgfs16_overlay.dll
 echo.
 
-echo [2/3] Compiling cgfs16_inject.exe ...
-cl /nologo /O2 /W3 /EHsc /std:c++17 ^
-  "server16_py\d3d_overlay\cgfs16_inject.cpp" ^
-  /Fe:"%INJECTOR_EXE%" ^
-  /link kernel32.lib
-if errorlevel 1 (
-  call :fail "cgfs16_inject.exe compilation failed."
-  exit /b 1
-)
-echo [OK] cgfs16_inject.exe
-echo.
 echo [3/3] Compiling fifa16_narration.dll ...
 cl /nologo /O2 /W3 /LD /EHsc /std:c++17 ^
   "native_mods\narration\narration_resident.cpp" ^
@@ -157,9 +143,8 @@ exit /b 0
 
 :use_prebuilt_helpers
 echo [WARN] %~1
-if exist "%OVERLAY_DLL%" if exist "%INJECTOR_EXE%" if exist "%NARRATION_DLL%" if exist "%CAMERA_DLL%" (
+if exist "%OVERLAY_DLL%" if exist "%NARRATION_DLL%" if exist "%CAMERA_DLL%" (
   echo [1/3] Using existing %OVERLAY_DLL%.
-  echo [2/3] Using existing %INJECTOR_EXE%.
   echo.
   exit /b 0
 )

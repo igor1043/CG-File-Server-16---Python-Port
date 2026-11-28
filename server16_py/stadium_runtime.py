@@ -14,7 +14,6 @@ from .file_tools import (
     copy,
     copy_glares,
     copy_if_exists,
-    copy_or_clear,
     copy_asset_file,
     extra_setup,
     restore_stadium_inj_files,
@@ -23,6 +22,7 @@ from .file_tools import (
     is_archive,
     extract_archive,
 )
+from .derby_rules import STADIUM_SECTION, assignments
 from .dialogs import StadiumChoiceDialog
 from .match_string_patcher import patch_match_string
 from .stadium_catalog import prematch_page
@@ -185,7 +185,27 @@ class StadiumRuntime:
 
         raise RuntimeError(f"Assigned stadium source not found: {folder_path} or matching .zip/.rar archive")
 
+    def _derby_stadium(self) -> tuple[str, str, str] | None:
+        for key, raw in assignments(self.app, STADIUM_SECTION):
+            stadiums, _, _, _ = self._parse_assignment(raw)
+            # This list is an ordered fallback so a dedicated pack wins as
+            # soon as it becomes available in StadiumGBD.
+            for name in stadiums:
+                if "/" in name or "\\" in name or ":" in name or name in {".", ".."}:
+                    continue
+                try:
+                    _, source, kind = self._resolve_stadium_source(name)
+                except RuntimeError:
+                    continue
+                if kind == "folder" and not (source / "model.rx3").is_file():
+                    continue
+                return key, raw, name
+            self.app.log(f"No installed stadium for [{STADIUM_SECTION}] {key}; trying fallback")
+        return None
+
     def apply_stadium_runtime(self) -> None:
+        from .net_geometry import before_stadium
+        before_stadium(self.app)
         app = self.app
         cleanup=getattr(app,'_native_asset_cleanup',None)
         if cleanup and cleanup.pending:return
@@ -194,6 +214,8 @@ class StadiumRuntime:
             # Never replace models/textures or the stadium ID after loading has
             # begun; those files may already be resident in FIFA's texture cache.
             return
+        from .pitch_customization import publish_for_app as publish_pitch
+        publish_pitch(app)
         manual = getattr(app, '_manual_stadium_override', None)
         if manual and manual[0][:3] == self._context():
             # An explicit selection wins for this match; do not replace it on
@@ -209,15 +231,21 @@ class StadiumRuntime:
             return
         section_id = None
         section_name = None
-        if app.settings_ini.key_exists(app.TOURROUNDID, "comp"):
+        derby = self._derby_stadium()
+        if derby:
+            section_id, section_name = derby[0], STADIUM_SECTION
+        elif app.settings_ini.key_exists(app.TOURROUNDID, "comp"):
             section_id, section_name = app.TOURROUNDID, "comp"
         elif app.settings_ini.key_exists(app.TOURNAME, "comp"):
             section_id, section_name = app.TOURNAME, "comp"
         elif app.settings_ini.key_exists(app.HID, "stadium"):
             section_id, section_name = app.HID, "stadium"
         if section_id:
-            raw_value = app.settings_ini.read(section_id, section_name)
-            valid_stadiums, _police, _pitch, _net = self._parse_assignment(raw_value)
+            if derby:
+                raw_value, valid_stadiums = derby[1], [derby[2]]
+            else:
+                raw_value = app.settings_ini.read(section_id, section_name)
+                valid_stadiums, _police, _pitch, _net = self._parse_assignment(raw_value)
             if not valid_stadiums:
                 app.log(f"No valid stadiums in assignment [{section_name}] {section_id}: {raw_value}")
                 return
@@ -244,9 +272,10 @@ class StadiumRuntime:
                 except Exception:
                     pass
                 return False
-            existing_stadiums = [s for s in valid_stadiums if _stad_exists(s)]
-            if existing_stadiums:
-                valid_stadiums = existing_stadiums
+            if not derby:
+                existing_stadiums = [s for s in valid_stadiums if _stad_exists(s)]
+                if existing_stadiums:
+                    valid_stadiums = existing_stadiums
             # If there are multiple options, exclude the currently loaded stadium
             # so consecutive kickoffs do not repeat the same stadium.
             if len(valid_stadiums) > 1 and app.curstad in valid_stadiums:
@@ -295,6 +324,7 @@ class StadiumRuntime:
                 stadium_signature,
                 task_request_key,
                 chosen_stadium=desired_stadium,
+                assignment_value=raw_value if derby else None,
             )
             return
         app._last_stadium_applied_signature = None
@@ -524,6 +554,11 @@ class StadiumRuntime:
     def _prepare_stadium_pack(self, stad, stad_name, hid, section, injid, police, pitch, net,
             transaction, expected_context) -> dict:
         app = self.app
+        from .net_customization import prepare_bundled
+        try:prepare_bundled(app,stad,stad_name)
+        except Exception as error:
+            app._net_bundled={}
+            app.log('Optional stadium goalpost bundle unavailable',error)
         game = transaction.stage
         dest = game / "data" / "sceneassets"
         fsw_stadium = app.exedir / "FSW" / "Stadium"
@@ -550,10 +585,14 @@ class StadiumRuntime:
             ("Copying stadium model", lambda: copy_pack(stad / "model.rx3", dest / "stadium" / f"stadium_{injid}.rx3")),
             ("Copying day textures", lambda: copy_pack(day_texture, dest / "stadium" / f"stadium_{injid}_1_textures.rx3")),
             ("Copying night textures", lambda: copy_pack(night_texture, dest / "stadium" / f"stadium_{injid}_3_textures.rx3")),
-            ("Copying entrance scene", lambda: copy_or_clear(stad / "EntranceScene" / f"bcstadiumcams_{injid}.dat", game / "data" / "bcdata" / "camera" / f"bcstadiumcams_{injid}.dat")),
             ("Copying crowd day", lambda: copy_pack(stad / "crowd_day.dat", dest / "crowdplacement" / f"crowd_{injid}_1.dat")),
             ("Copying crowd night", lambda: copy_pack(stad / "crowd_night.dat", dest / "crowdplacement" / f"crowd_{injid}_3.dat")),
         ]
+        camera = Path("bcdata/camera") / f"bcstadiumcams_{injid}.dat"
+        for source in (stad / "EntranceScene" / camera.name, app.exedir / "FSW" / camera):
+            if source.is_file() and source.stat().st_size:
+                steps.append(("Copying entrance scene", lambda source=source: copy_pack(source, game / "data" / camera)))
+                break
         for suffix in range(4):
             steps.extend(
                 [
@@ -584,7 +623,6 @@ class StadiumRuntime:
             copy_pack(stad / "StadiumMovie.vp8", game / app.Movdata.relative_to(app.exedir))
             copy_pack(stad / "StadiumBumper.big", game / app.MOVBUMP.relative_to(app.exedir))
         managed = {Path('data/sceneassets') / rel for rel in stadium_injection_paths(str(injid))}
-        managed.add(Path('data/bcdata/camera') / f'bcstadiumcams_{injid}.dat')
         identity, route = stage_match_assets(transaction, str(injid),
             getattr(app, 'HID', hid), getattr(app, 'AID', '0'))
         managed.add(route)
@@ -605,9 +643,18 @@ class StadiumRuntime:
         transaction = payload.get('transaction')
         activated = False
         previous_ids = []
+        pitch_published=False
+        pitch_route=Path(app.exedir)/'data/fifarna/lua/assets/server16_pitch.lua'
+        previous_pitch_route=None
         try:
             if payload.get('context') != (app._kickoff_generation, app.HID, app.AID) or not app.memory.is_open():
                 app.log('Discarded stadium completion from an expired match context')
+                return
+            signature = getattr(app, "_stadium_task_signature", None)
+            if (payload.get("section_name") == STADIUM_SECTION and signature and
+                    signature[-2:] != (app.TOURNAME, app.TOURROUNDID)):
+                app._last_applied_runtime_signature = None
+                app.log("Derby competition changed during stadium preparation; resolving again")
                 return
             if transaction is not None:
                 self._validate_copy_context(payload['context'], payload['section_name'], payload['injid'])
@@ -617,6 +664,10 @@ class StadiumRuntime:
                 previous_ids.append((offsets, app.memory.get_int(app.offsets.ORISTADIDBASE, offsets)))
             except Exception:
                 pass
+            from .pitch_customization import publish_for_app as publish_pitch,custom_scope
+            previous_pitch_route=pitch_route.read_bytes() if pitch_route.is_file() else None
+            publish_pitch(app,scope=custom_scope(payload['stad_name'],payload['injid']))
+            pitch_published=True
             app.memory.write_int(app.offsets.ORISTADIDBASE, offsets, payload["injid"])
             try:
                 readback = str(app.memory.get_int(app.offsets.ORISTADIDBASE, offsets))
@@ -664,6 +715,8 @@ class StadiumRuntime:
             app.injID = payload["injid"]
             app.StadName = stad_name
             app.curstad = stad_name
+            from .net_customization import publish_for_app
+            publish_for_app(app)
             app.ScoreboardStadName = scoreboard_display_name  # Save display name for Discord RPC
             app.stadmovie = bool(payload["stadmovie"])
             app._set_display("stadium", stad_name)
@@ -674,6 +727,9 @@ class StadiumRuntime:
             app._last_stadium_applied_signature = app._stadium_task_signature
             app._update_audio_overview()
             app.log(f"Applied stadium {stad_name} from [{payload['section_name']}] {payload['section_id']} using injID={payload['injid']}")
+            boards = getattr(app, '_adboards_ready', {}).get(str(app.HID), ())
+            if boards:
+                app.log(f"Placas animadas · {stad_name}, mandante {app.HID}: {', '.join(boards)}")
             options=getattr(app,'scoreboard_options',None)
             if options is not None:
                 try:options.stadium_applied(stad_name,payload['injid'])
@@ -682,6 +738,11 @@ class StadiumRuntime:
             try:
                 if not activated:
                     self.cancel_pending_selection()
+                    if pitch_published:
+                        from .net_customization import atomic
+                        if previous_pitch_route is None:pitch_route.unlink(missing_ok=True)
+                        else:atomic(pitch_route,previous_pitch_route)
+                        app._pitch_publication_key=None
                     for offsets, value in reversed(previous_ids):
                         try:
                             app.memory.write_int(app.offsets.ORISTADIDBASE, offsets, value)

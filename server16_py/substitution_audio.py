@@ -159,11 +159,15 @@ class SubstitutionAudioRuntime:
                     if not alive:session.reset('game_closed');memory.close();memory=reader=process=None
                 if memory is None and now>=next_connect:
                     next_connect=now+1
-                    for candidate in psutil.process_iter(['name','exe']):
+                    for candidate in psutil.process_iter(['name']):
+                        if (candidate.info['name'] or '').casefold() != 'fifa16.exe':
+                            continue
                         try:
-                            if (candidate.info['name'] or '').casefold()!='fifa16.exe' or not candidate.info['exe'] or Path(candidate.info['exe']).resolve().parent!=self.game.resolve():continue
+                            executable = candidate.exe()
+                            if not executable or Path(executable).resolve().parent != self.game.resolve():
+                                continue
                             probe=Memory();probe.process_id=candidate.pid;probe.process_handle=probe.kernel32.OpenProcess(0x410,False,candidate.pid)
-                            probe.base_module=probe._get_base_address(candidate.info['exe'])
+                            probe.base_module=probe._get_base_address(executable)
                             if not probe.process_handle or not probe.base_module:probe.close();continue
                             memory=probe;process=candidate;reader=MatchReader(memory);self.log('attached',pid=candidate.pid);break
                         except (psutil.Error,OSError):continue

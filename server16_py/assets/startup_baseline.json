@@ -23,8 +23,8 @@
     },
     {
       "path": "ModCarrerMode/mods/career_ui_assets/career_ui_assets.dll",
-      "bytes": 201728,
-      "sha256": "f06f92c471c5d3be99740a45b085d9d8765e43e19e4d0245ab7d526991872420",
+      "bytes": 204288,
+      "sha256": "7c27e6365db2fdf427a5b86174a213c446df4871f2bde491e93b37e7557fe918",
       "role": "release"
     },
     {
@@ -47,8 +47,8 @@
     },
     {
       "path": "ModCarrerMode/mods/enabled.txt",
-      "bytes": 925,
-      "sha256": "48f4783a7d515c46b1e6e9408996144e7f3794361f962ed36292f524af118c11",
+      "bytes": 1484,
+      "sha256": "e5e5bfdccd6061c4f696f66efa0519805221fa824b515ace85f502df34bfca0b",
       "role": "release"
     },
     {
@@ -59,8 +59,8 @@
     },
     {
       "path": "ModCarrerMode/mods/frontend_stadium/frontend_stadium_native_v11.dll",
-      "bytes": 205312,
-      "sha256": "45ac80ce7290b3deea3ca223ef7626d5a7310b699b9c1e5344c688fab51b594e",
+      "bytes": 231424,
+      "sha256": "e7bb2fee4bab93e62b3ee0b50475c15f22ba378261d7cb10591abea812747757",
       "role": "release"
     },
     {
@@ -4379,8 +4379,8 @@
     },
     {
       "path": "ModCarrerMode/mods/club_environment/native_dressing_room.dll",
-      "bytes": 461312,
-      "sha256": "a6aeca740cfaa89cf2e51863446e9409740016084a4ae6f8ab9380111a7f8c43",
+      "bytes": 522240,
+      "sha256": "31cf0f9e00bfdd0ffc7c788fa9f82ed26522cbdd64388f0142927efdfa3af215",
       "role": "release"
     },
     {
@@ -4418,7 +4418,7 @@
     "bcenginezf.dll": "ed50935ff76a973e2a5ae86534f728cd44051a47f2915dadbf919b28fa5e2e16",
     "cardsdllzf.dll": "ae29d1adaf9408c12b4616870b854a84440b8d68c21e31f49c219a83772e3049",
     "birthyear_range_2006_2012.dll": "99a50d5a4eb99fe0674586fc865fed6b6bddcf6ec77f85ab1053a2ba98f7e179",
-    "career_ui_assets.dll": "f06f92c471c5d3be99740a45b085d9d8765e43e19e4d0245ab7d526991872420",
+    "career_ui_assets.dll": "7c27e6365db2fdf427a5b86174a213c446df4871f2bde491e93b37e7557fe918",
     "cloth_motion.dll": "1106f6fb9209698886bd6fb5cb4b1523255cf9587361437e0749eaa522d43161",
     "crowd_plugin.dll": "9f5f76a7bb48e185ad6e3158b4793f3a80d44cd857e052a7a96baee1ec248284",
     "crowd_ultra_kits.dll": "ed15c407dda4d5cec79442156c2545bf5cd77584dee51d7fa4960109564dccc2",
@@ -4443,6 +4443,8 @@
     "sysdllzf.dll": "4493587a82b75e613360ef079feddb5b7c23cb64c105acab1dc5dc7279229a83",
     "winmm.dll": "a142a367d62f5bbe85a0d2349eb801c03e2e6710dab987d0abcbb615a3487c56",
     "winui.dll": "b4b1935ee76f434685f0515b0e5dfc18adfd2daeae50f32ef85ec6ffaaade63c",
-    "server16_first_person_v14.dll": "4b15fcc7793213c50d3831d1e9cc7f1d3839f76605c1d80ab79c2f7ece96ccad"
+    "server16_first_person_v14.dll": "4b15fcc7793213c50d3831d1e9cc7f1d3839f76605c1d80ab79c2f7ece96ccad",
+    "club_browser.dll": "17c1df110753a1d3bf2dc8c9186ea56090aa7b5a81461b7a6a92426e45dfb6fb",
+    "native_dressing_room.dll": "31cf0f9e00bfdd0ffc7c788fa9f82ed26522cbdd64388f0142927efdfa3af215"
   }
 }

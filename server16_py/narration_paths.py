@@ -12,6 +12,7 @@ the game server.
 from __future__ import annotations
 
 from pathlib import Path
+import json
 
 
 def narration_root(game_root: str | Path) -> Path:
@@ -36,11 +37,23 @@ def profile_directories(root: str | Path) -> list[Path]:
     root = Path(root)
     if not root.is_dir():
         return []
+    selected = None
+    selection = root / 'selector_profiles.json'
+    if selection.is_file():
+        try:
+            names = json.loads(selection.read_text(encoding='utf-8-sig'))['profiles']
+            if not isinstance(names, list) or any(not isinstance(name, str) for name in names):
+                raise ValueError('Lista de narradores inválida')
+            selected = {name.casefold() for name in names}
+        except (OSError, ValueError, KeyError, TypeError):
+            # A damaged selection must not expose archived test profiles.
+            selected = {'tiago leifert'}
     return sorted(
         (
             child
             for child in root.iterdir()
-            if child.is_dir() and (child / "profile.json").is_file()
+            if (selected is None or child.name.casefold() in selected)
+            and child.is_dir() and (child / "profile.json").is_file()
         ),
         key=lambda child: child.name.casefold(),
     )

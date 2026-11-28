@@ -219,6 +219,7 @@ class AssetRuntimeFlowTests(unittest.TestCase):
         self.app.fifaEXE = str(self.root / "fifa16.exe")
         self.app._is_target_process_running = Mock(return_value=False)
         self.app.competition_icons = Mock()
+        self.app._borderless = SimpleNamespace(launch=lambda launch: launch())
         with patch.object(app_module.subprocess, "Popen") as launch, \
              patch.object(app_module, "copy_if_exists", side_effect=AssertionError("launch must not copy assets")):
             Server16App.launch_fifa(self.app)

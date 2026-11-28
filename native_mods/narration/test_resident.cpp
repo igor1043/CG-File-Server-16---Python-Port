@@ -16,7 +16,9 @@ static void *__fastcall fake_playback(void *description,void *a,void *b,void *c,
 int wmain(int argc,wchar_t **argv){
     Shared shared={};shared.owner=GetCurrentProcessId();shared.heartbeat=GetTickCount();g_shared=&shared;original_playback=fake_playback;
     auto p=std::make_shared<Profile>();std::string path="audiodata/speechdata/por_br/DEMO.sbs";
-    auto &asset=p->banks[L"audiodata/speechdata/por_br/demo.sbs"][32];asset=std::make_shared<std::vector<BYTE>>(250000,0x48);expected_asset=asset->data();g_profile=p;
+    std::vector<BYTE> bytes(250000,0x48);
+    auto &asset=p->banks[L"audiodata/speechdata/por_br/demo.sbs"][32];asset=std::make_shared<AudioChoice>();
+    asset->variants.push_back(std::make_shared<AudioView>(AudioView{{},bytes.data(),bytes.size()}));expected_asset=asset->data();g_profile=p;
     BYTE descriptor[80]={};const char *ptr=path.c_str();uint64_t offset=32;memcpy(descriptor+8,&offset,8);memcpy(descriptor+0x30,&ptr,8);expected_original=descriptor;
     BYTE untouched[80];memcpy(untouched,descriptor,80);should_replace=true;
     assert(redirected_playback(descriptor,(void *)1,(void *)2,(void *)3,42,0.25f,7)==(void *)0x1234);

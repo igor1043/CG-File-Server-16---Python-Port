@@ -6,6 +6,7 @@ import tkinter as tk
 from tkinter import messagebox, ttk
 
 from .chants_runtime import MciAudioPlayer
+from .derby_rules import settings_for
 from .file_tools import discover_stadium_names
 
 
@@ -119,7 +120,7 @@ class SettingsSectionFrame(tk.Frame):
         ).grid(row=0, column=0, sticky="w")
         tk.Label(
             header,
-            text=self.tr("dialog.editor.active_file", path=self.app.settings_ini.path),
+            text=self.tr("dialog.editor.active_file", path=settings_for(self.app, self.spec.section).path),
             bg=self.app.bg,
             fg=self.app.muted,
             font=("Bahnschrift", 9),
@@ -515,8 +516,9 @@ class SettingsSectionFrame(tk.Frame):
         current_selection = self.selected_key if preserve else None
         # Use reload_if_needed instead of force-reload to avoid re-reading the
         # file right after a save (which already updated _last_mtime_ns).
-        self.app.settings_ini._reload_if_needed()
-        items = self.app.settings_ini.items(self.spec.section)
+        settings = settings_for(self.app, self.spec.section)
+        settings._reload_if_needed()
+        items = settings.items(self.spec.section)
         query = self.search_var.get().strip().lower()
         if query:
             items = [(key, value) for key, value in items if query in key.lower() or query in value.lower()]
@@ -585,8 +587,9 @@ class SettingsSectionFrame(tk.Frame):
         self.status_var.set(self.tr("dialog.editor.new_ready"))
 
     def load_entry(self, key: str) -> None:
-        self.app.settings_ini.reload()
-        value = self.app.settings_ini.read(key, self.spec.section)
+        settings = settings_for(self.app, self.spec.section)
+        settings.reload()
+        value = settings.read(key, self.spec.section)
         self.selected_key = key
         self.key_var.set(key)
         if self.spec.kind == "simple":
@@ -731,10 +734,11 @@ class SettingsSectionFrame(tk.Frame):
             messagebox.showwarning(self.tr("message.settings"), self.tr("message.settings.enter_valid_value"))
             return
         original_key = self.selected_key
+        settings = settings_for(self.app, self.spec.section)
         if original_key and original_key != key:
-            self.app.settings_ini.delete_key(original_key, self.spec.section)
-        self.app.settings_ini.write(key, value, self.spec.section)
-        self.app.settings_ini.save()
+            settings.delete_key(original_key, self.spec.section)
+        settings.write(key, value, self.spec.section)
+        settings.save()
         self.selected_key = key
         self.status_var.set(self.tr("dialog.editor.saved", section=self.spec.section, key=key))
         self.reload_entries()
@@ -746,8 +750,9 @@ class SettingsSectionFrame(tk.Frame):
             return
         if not messagebox.askyesno(self.tr("message.settings"), self.tr("message.settings.remove_entry", section=self.spec.section, key=key)):
             return
-        self.app.settings_ini.delete_key(key, self.spec.section)
-        self.app.settings_ini.save()
+        settings = settings_for(self.app, self.spec.section)
+        settings.delete_key(key, self.spec.section)
+        settings.save()
         self.status_var.set(self.tr("dialog.editor.removed", section=self.spec.section, key=key))
         self.new_entry()
         self.reload_entries(preserve=False)
@@ -755,7 +760,7 @@ class SettingsSectionFrame(tk.Frame):
 
     def _apply_runtime(self) -> None:
         try:
-            if self.spec.section.casefold() in {'stadium', 'comp'}:
+            if self.spec.section.casefold() in {'stadium', 'comp', 'derbystadium'}:
                 # This is an explicit assignment edit, rather than a late
                 # automatic context update. Allow it to supersede the picker.
                 self.app._manual_stadium_override = None
@@ -773,6 +778,7 @@ def stadium_specs() -> list[SectionSpec]:
     return [
         SectionSpec("stadium", "Team Stadiums", kind="stadium", directory="StadiumGBD"),
         SectionSpec("comp", "Competition Stadiums", kind="stadium", directory="StadiumGBD"),
+        SectionSpec("DerbyStadium", "Estádios por clássico", kind="stadium", directory="StadiumGBD"),
         SectionSpec("stadiumnetname", "Net By Stadium Name", kind="net", directory="StadiumGBD"),
         SectionSpec("stadiumnetid", "Net By Stadium ID", kind="net"),
         SectionSpec("scoreboardstdname", "Scoreboard Stadium Name (slot 176)", kind="scoreboardstdname", directory="StadiumGBD"),
@@ -796,5 +802,6 @@ def asset_specs() -> list[SectionSpec]:
 def audio_specs() -> list[SectionSpec]:
     return [
         SectionSpec("chantsid", "dialog.editor.choice.chants_ids", kind="chants", directory="FSW\\Chants", recursive=True),
+        SectionSpec("DerbyChants", "Cantos por clássico", kind="simple", directory="FSW\\Chants\\Derbies"),
         SectionSpec('substitution_audio','Som de substituição',kind='substitution_audio'),
     ]

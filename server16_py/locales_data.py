@@ -7,18 +7,21 @@ for _language, _catalog in LOCALE_CATALOGS.items():
     _catalog["module.low_driven_shot"] = "Chute rasteiro" if _language.startswith("pt") else "Low driven shot"
 
 LOCALE_CATALOGS['pt'].update({
+    'module.borderless': 'Janela sem borda',
     'module.ultrawide_restart_note': 'Requer reinício do FIFA',
     'message.ultrawide_enabled': 'Ultrawide ativado.',
     'message.ultrawide_disabled': 'Ultrawide desativado.',
     'message.ultrawide_restart': 'Reinicie o FIFA para concluir a alteração.',
 })
 LOCALE_CATALOGS['en'].update({
+    'module.borderless': 'Borderless',
     'module.ultrawide_restart_note': 'Requires a FIFA restart',
     'message.ultrawide_enabled': 'Ultrawide enabled.',
     'message.ultrawide_disabled': 'Ultrawide disabled.',
     'message.ultrawide_restart': 'Restart FIFA to complete the change.',
 })
 LOCALE_CATALOGS['es'].update({
+    'module.borderless': 'Ventana sin bordes',
     'module.ultrawide_restart_note': 'Requiere reiniciar FIFA',
     'message.ultrawide_enabled': 'Ultrawide activado.',
     'message.ultrawide_disabled': 'Ultrawide desactivado.',

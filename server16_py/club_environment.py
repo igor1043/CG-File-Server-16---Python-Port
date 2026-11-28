@@ -118,10 +118,14 @@ def worker(game,kind,pid):
 
 def supervise(game,pid):
     import psutil
-    process=psutil.Process(pid)
-    if process.name().casefold()!='fifa16.exe' or Path(process.exe()).resolve().parent!=game:
-        raise ValueError('FIFA session does not belong to this installation')
-    created=process.create_time()
+    try:
+        process=psutil.Process(pid)
+        if process.name().casefold()!='fifa16.exe' or Path(process.exe()).resolve().parent!=game:
+            raise ValueError('FIFA session does not belong to this installation')
+        created=process.create_time()
+    except psutil.NoSuchProcess:
+        # The frozen helper may finish starting after FIFA has already exited.
+        return
     from ctypes import wintypes
     kernel=ctypes.WinDLL('kernel32',use_last_error=True)
     kernel.CreateMutexW.argtypes=[ctypes.c_void_p,wintypes.BOOL,wintypes.LPCWSTR];kernel.CreateMutexW.restype=wintypes.HANDLE

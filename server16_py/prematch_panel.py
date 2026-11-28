@@ -21,7 +21,7 @@ class PrematchPanel:
         rows = (len(self.cards())+1)//2
         self.HEIGHT = 390 if crowd else 193+rows*129
         self.BACK = (24,278,576,320) if crowd else (24,self.HEIGHT-101,576,self.HEIGHT-59)
-        self.focus = 0
+        self.focus = 0 if crowd else 1
         self.column = 0
         self.message = ''
         self.command = None
@@ -31,7 +31,7 @@ class PrematchPanel:
         self.dirty = False
 
     def cards(self):
-        items = [(0, ('Controle de','público')), (1, ('Escolha seu','estádio')),
+        items = [(1, ('Escolha seu','estádio')), (7, ('Detalhes do','estádio')), (0, ('Controle de','público')),
                  (2, ('Configurações','da partida')), (6, ('Configurar','controles'))]
         if features.NARRATION_PICKER_AVAILABLE:items.append((3, ('Escolha os','narradores')))
         if features.EXTRA_SCENES_AVAILABLE:items.append((4, ('Cenas extras','Técnico e mascote')))
@@ -92,6 +92,10 @@ class PrematchPanel:
                 selector.render()
             elif focus == 6:
                 selector.open_gamepads()
+            elif focus == 7:
+                from .stadium_details_panel import StadiumDetailsPanel
+                selector.prematch_panel = StadiumDetailsPanel(selector)
+                selector.render()
             else:
                 selector.close()
         elif focus == 1:
@@ -153,7 +157,9 @@ class PrematchPanel:
         elif kind == 6:
             self.activate(self.focus)
             return
-        if not self.crowd and self.focus<4:self.column=self.focus%2
+        if not self.crowd:
+            position=next((index for index,card in enumerate(self.cards()) if card[0]==self.focus),None)
+            if position is not None:self.column=position%2
         selector.render()
 
     def render(self):
@@ -201,6 +207,10 @@ class PrematchPanel:
                     draw.line((cx-14,142+top,cx-14,160+top),fill=blue,width=3)
                     for dx,dy in ((14,146),(24,156)):
                         draw.ellipse((cx+dx-3,top+dy-3,cx+dx+3,top+dy+3),fill=blue)
+                elif i==7:
+                    draw.line(((cx-32,172+top),(cx-32,127+top),(cx+25,127+top),(cx+25,172+top)),fill=blue,width=3)
+                    for dx in range(-22,26,9):draw.line((cx+dx,129+top,cx+dx,171+top),fill='#6f9ed5',width=1)
+                    for dy in range(138,172,10):draw.line((cx-30,dy+top,cx+24,dy+top),fill='#6f9ed5',width=1)
                 else:
                     draw.rounded_rectangle((cx-30,127+top,cx+15,163+top),6,outline=blue,width=3)
                     draw.line(((cx+15,138+top),(cx+32,129+top),(cx+32,161+top),(cx+15,152+top),(cx+15,138+top)),fill=blue,width=3)

@@ -2,9 +2,14 @@
 from __future__ import annotations
 import ctypes, mmap, os, json, subprocess, time, threading, queue
 from pathlib import Path
+import server16_py as features
 from .narration_competitions import choose_profile
 from .narration_paths import narration_root, profile_directories
 MAPPING_NAME='Local\\FIFA16_Narration_v1'
+
+def require_narration():
+    if not features.NARRATION_PICKER_AVAILABLE:
+        raise RuntimeError('Esta edição mantém a narração original do FIFA.')
 
 def load_preferences(path):
     try:return json.loads(Path(path).read_text(encoding='utf8'))
@@ -40,6 +45,7 @@ class NarrationShared(ctypes.Structure):
 
 class NarrationRuntime:
     def __init__(self,app):
+        require_narration()
         self.app=app;self.root=narration_root(getattr(app,'exedir',app.base_dir))
         self.preferences_path=self.root.parent/'FSW/narration_settings.json'
         self.default_narrator=load_preferences(self.preferences_path).get('default_narrator','Tiago Leifert')
@@ -79,6 +85,7 @@ class NarrationRuntime:
         return self._profiles_cache
 
     def tick(self,prematch=False):
+        if not features.NARRATION_PICKER_AVAILABLE:return
         self.shared.heartbeat=ctypes.windll.kernel32.GetTickCount()&0xffffffff
         self.shared.phase=1 if prematch else 2
         pid=self.app._resolve_fifa_pid() if self.app.memory.is_open() else 0
@@ -132,6 +139,28 @@ class NarrationRuntime:
             self.app.log(f'Narration: ready={diagnostics[0]} status={diagnostics[1]} error={diagnostics[2]} reads={self.shared.reads} replaced={diagnostics[3]}')
             self._diagnostics=diagnostics
         self._auto_select(prematch)
+        self._refresh_stadium_speech(prematch)
+
+    def _stadium_package(self,item):
+        from .narration_routes import select_package as select_custom
+        from .narration_stadium import select_package
+        name=getattr(self.app,'curstad','')
+        slot=getattr(self.app,'injID','')
+        # curstad is published only after the Stadium Server confirms its copy.
+        if not getattr(self.app,'_last_stadium_applied_signature',None):name=''
+        if (item['path'].parent/'custom_routes.json').is_file():
+            return select_custom(item['path'],getattr(self.app,'exedir',self.app.base_dir),getattr(self.app,'TOURNAME',''),getattr(self.app,'TOURROUNDID',''),name,bool(name))
+        return select_package(item['path'],name,slot)
+
+    def _refresh_stadium_speech(self,prematch):
+        if not prematch or not self.shared.ready or self.pending is not None:return
+        if not getattr(self.app,'HID','') or not getattr(self.app,'AID',''):return
+        item=next((p for p in self.profiles() if p['name']==self.current),None)
+        if item is None or not any((item['path'].parent/f).is_file() for f in ('stadium_routes.json','custom_routes.json')):return
+        try:
+            path=self._stadium_package(item)
+            if str(path)!=getattr(self,'_stadium_speech_path',None):self.apply(self.current,automatic=True)
+        except (OSError,ValueError,KeyError) as exc:self.app.log('Stadium narration unavailable: '+str(exc))
 
     def _context(self):
         return (self.game_pid,getattr(self.app,'_kickoff_generation',0),getattr(self.app,'HID',''),getattr(self.app,'AID',''),getattr(self.app,'TOURNAME',''),getattr(self.app,'TOURROUNDID',''))
@@ -157,14 +186,18 @@ class NarrationRuntime:
         except (RuntimeError,ValueError) as exc:self.app.log('Automatic narration unavailable: '+str(exc))
 
     def apply(self,name,automatic=False):
+        require_narration()
         if self.pending is not None:raise RuntimeError('Aguarde a aplicação em andamento')
         if self.shared.phase!=1:raise RuntimeError('A troca está disponível somente antes da partida')
         if not self.shared.ready:raise RuntimeError('A DLL de narração ainda não está conectada')
         item=next((p for p in self.profiles() if p['name']==name),None)
         if item is None:raise RuntimeError('Pacote de narração não encontrado')
-        path=str(item['path'])
+        try:path=str(self._stadium_package(item))
+        except (OSError,ValueError,KeyError) as exc:
+            self.app.log('Stadium narration uses generic fallback: '+str(exc));path=str(item['path'])
         if len(path)>=1024:raise ValueError('Caminho de narração muito longo')
         self.shared.package=path;self.shared.status=0;self.shared.error=0
+        self._stadium_speech_path=path
         self.pending=name;self.error='';self.deadline=time.monotonic()+30
         if not automatic:self._manual_context=self._context()
         callback=getattr(self.app,'show_narration_loading',None)
@@ -176,6 +209,7 @@ class NarrationRuntime:
         del self.shared;self.mapping.close()
 
 def narration_runtime(app):
+    require_narration()
     runtime=getattr(app,'_narration_runtime',None)
     if runtime is None:
         runtime=NarrationRuntime(app);app._narration_runtime=runtime

@@ -8,6 +8,7 @@ from pathlib import Path
 import struct
 import sys
 import zlib
+from types import CodeType
 
 from PyInstaller.archive.readers import CArchiveReader
 from PyInstaller.archive.writers import CArchiveWriter
@@ -21,8 +22,28 @@ def module_source(name, kind):
     return path/'__init__.py' if kind==1 else path.with_suffix('.py')
 
 
-def build(server,output,modules=MODULES,allow_new=False,preserve_offsets=False):
+def replace_functions(original, updated, paths):
+    """Replace named methods without changing unrelated frozen code."""
+    def replace(old, new, parts):
+        old_matches=[(i,c) for i,c in enumerate(old.co_consts) if isinstance(c,CodeType) and c.co_name==parts[0]]
+        new_matches=[c for c in new.co_consts if isinstance(c,CodeType) and c.co_name==parts[0]]
+        if len(old_matches)!=1 or len(new_matches)!=1:
+            raise ValueError('Missing or ambiguous frozen function: '+'.'.join(parts))
+        index, previous=old_matches[0]
+        current=new_matches[0]
+        if len(parts)>1:
+            current=replace(previous,current,parts[1:])
+        elif previous.co_freevars!=current.co_freevars:
+            raise ValueError('Frozen function closure changed: '+parts[0])
+        constants=list(old.co_consts);constants[index]=current
+        return old.replace(co_consts=tuple(constants))
+    for path in paths:original=replace(original,updated,path.split('.'))
+    return original
+
+
+def build(server,output,modules=MODULES,allow_new=False,preserve_offsets=False,function_overrides=None):
     modules=tuple(modules)
+    function_overrides=function_overrides or {}
     if not modules or any((name!='server16_py' and not name.startswith('server16_py.')) or
                           not all(part.isidentifier() for part in name.split('.')) for name in modules):
         raise ValueError('Select existing server16_py modules')
@@ -52,6 +73,8 @@ def build(server,output,modules=MODULES,allow_new=False,preserve_offsets=False):
             source=module_source(name,kind)
             raw=source.read_bytes();sources[name]=hashlib.sha256(raw).hexdigest()
             code=compile(raw,pyz.extract(name).co_filename,'exec')
+            if name in function_overrides:
+                code=replace_functions(pyz.extract(name),code,function_overrides[name])
             chunk=zlib.compress(marshal.dumps(code),6)
         pyz_toc.append((name,(kind,len(payload),len(chunk))))
         payload.extend(chunk)
@@ -101,6 +124,8 @@ def build(server,output,modules=MODULES,allow_new=False,preserve_offsets=False):
         else:
             source=module_source(name,kind)
             expected=compile(source.read_bytes(),pyz.extract(name).co_filename,'exec')
+            if name in function_overrides:
+                expected=replace_functions(pyz.extract(name),expected,function_overrides[name])
             assert updated_pyz.extract(name)==expected,name
     for name in set(modules)-set(pyz.toc):
         expected=compile(module_source(name,0).read_bytes(),name.replace('.', '/')+'.py','exec')
@@ -110,6 +135,7 @@ def build(server,output,modules=MODULES,allow_new=False,preserve_offsets=False):
             'preserved_archive_members':len(archive.toc)-1,
             'preserved_python_modules':len(set(pyz.toc)-set(modules))}
     report['live_import_offsets_preserved']=bool(preserve_offsets)
+    report['function_overrides']=function_overrides
     output.with_suffix('.json').write_text(json.dumps(report,indent=2),encoding='utf8')
     print(json.dumps(report,indent=2))
     return report

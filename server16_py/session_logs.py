@@ -35,9 +35,12 @@ SKIP_DIRS = frozenset(('.git', 'source', 'vendor', 'node_modules', 'build', 'dis
                        'external', 'package', 'diagnostics', '__pycache__'))
 
 
+def is_link(info):
+    return stat.S_ISLNK(info.st_mode) or bool(getattr(info, 'st_file_attributes', 0) & 0x400)
+
+
 def linked(path):
-    s = path.lstat()
-    return stat.S_ISLNK(s.st_mode) or bool(getattr(s, 'st_file_attributes', 0) & 0x400)
+    return is_link(path.lstat())
 
 
 def safe(root, path):
@@ -54,23 +57,31 @@ def safe(root, path):
     except OSError:return False
 
 
+def walk_entries(root, folder, predicate=None):
+    if not safe(root, folder) or not folder.is_dir():
+        return
+    pending = [folder]
+    while pending:
+        directory = pending.pop()
+        try:
+            with os.scandir(directory) as entries:
+                for entry in entries:
+                    try:
+                        if entry.is_dir(follow_symlinks=False):
+                            if entry.name.lower() not in SKIP_DIRS and not is_link(entry.stat(follow_symlinks=False)):
+                                pending.append(Path(entry.path))
+                        elif predicate is None or predicate(entry.name):
+                            info = entry.stat(follow_symlinks=False)
+                            if stat.S_ISREG(info.st_mode) and not is_link(info):
+                                yield Path(entry.path), info
+                    except OSError:
+                        continue
+        except OSError:
+            continue
+
+
 def walk(root, folder, predicate=None):
-    if not safe(root, folder) or not folder.is_dir():return
-    for parent, dirs, files in os.walk(folder, followlinks=False):
-        base = Path(parent)
-        kept=[]
-        for name in dirs:
-            if name.lower() in SKIP_DIRS:continue
-            try:
-                if not linked(base/name):kept.append(name)
-            except OSError:continue
-        dirs[:]=kept
-        for name in files:
-            if predicate is not None and not predicate(name):continue
-            path = base/name
-            try:
-                if not linked(path):yield path
-            except OSError:continue
+    return (path for path, _ in walk_entries(root, folder, predicate))
 
 
 def log_files(root):
@@ -81,12 +92,12 @@ def log_files(root):
     # It is bound separately at its resolved root, never followed by os.walk.
     if root.name.casefold()=='mods' and root.parent.name.casefold()=='modcarrermode':
         paths.update(walk(root,root,LOG_NAME.fullmatch))
-    for folder in (root,root/'ModCarrerMode',root/'bin'):
+    for folder in (root, root/'ModCarrerMode'):
         if not safe(root,folder):continue
         try:
             paths.update(p for p in folder.iterdir() if p.is_file() and LOG_NAME.fullmatch(p.name) and safe(root,p))
         except OSError:pass
-    for rel in ('runtime', 'logs', 'ModCarrerMode/logs', 'ModCarrerMode/runtime',
+    for rel in ('runtime', 'logs', 'bin', 'ModCarrerMode/logs', 'ModCarrerMode/runtime',
                 'ModCarrerMode/data', 'ModCarrerMode/mods'):
         paths.update(walk(root,root/rel,LOG_NAME.fullmatch))
     # Diagnostics have their own whole-bundle lifecycle; don't truncate evidence
@@ -185,9 +196,15 @@ def diagnostic_entries(root):
     for path in folder.iterdir():
         if not SESSION_NAME.fullmatch(path.name) or not safe(root,path):continue
         # Each child is checked too, even if a bundle was tampered with.
-        files=list(walk(root,path)) if path.is_dir() else [path]
-        try:entries.append((path,files,sum(p.stat().st_size for p in files),path.stat().st_mtime))
-        except OSError:continue
+        try:
+            info = path.stat()
+            if stat.S_ISDIR(info.st_mode):
+                files = list(walk_entries(root, path))
+                entries.append((path, [p for p, _ in files], sum(s.st_size for _, s in files), info.st_mtime))
+            else:
+                entries.append((path, [path], info.st_size, info.st_mtime))
+        except OSError:
+            continue
     return entries
 
 
@@ -254,13 +271,19 @@ def maintain(root, *, reset=False, exclude=(), protected=(), cutoff=None,
     native=Path(tempfile.gettempdir())/'cgfs16_overlay.log'
     from .cache_maintenance import game_root
     if game_root(root) and native.is_file():paths.append((native.parent,native))
-    if reset:history_snapshot(root,paths)
+    if reset:
+        try:
+            history_snapshot(root, paths)
+        except OSError as error:
+            result.failed.append(f'{root / "runtime/session_history"}: {error}')
     for base,path in paths:
         if path in excluded:continue
         try:
             s=path.stat()
-            if reset or s.st_size>file_limit:trim(base,path,0 if reset else tail_bytes,result)
-            s=path.stat();rows.append((s.st_mtime,path,s.st_size,base))
+            if s.st_size and (reset or s.st_size > file_limit):
+                trim(base,path,0 if reset else tail_bytes,result)
+                s=path.stat()
+            rows.append((s.st_mtime,path,s.st_size,base))
         except OSError as exc:result.failed.append(f'{path}: {exc}')
     total=sum(row[2] for row in rows)
     if total>total_limit:
@@ -282,32 +305,63 @@ class SessionLogs:
         self.thread=threading.Thread(target=self._run,name='Server16LogMaintenance',daemon=True)
         self.thread.start()
 
-    def bind(self,root):
-        root=Path(root).absolute()
-        if not safe(root,root):return
+    def bind(self, root):
+        root = Path(root).absolute()
+        if not safe(root, root):
+            return
+        roots = [root]
+        licensed = root / 'Server16-Licenciado'
+        if safe(root, licensed / 'fifa16.exe') and (licensed / 'fifa16.exe').is_file():
+            from .cache_maintenance import game_root
+            if game_root(licensed):
+                roots.append(licensed)
         with self.lock:
-            if root in self.roots:return
-            self.roots.add(root)
-        self.tasks.put(('startup' if self.startup_clear else 'limit',root,None))
+            if self.stop.is_set():
+                return
+            for current in roots:
+                if current not in self.roots:
+                    self.roots.add(current)
+                    self.tasks.put(('startup' if self.startup_clear else 'limit', current, None))
 
-    def clear(self,callback):self.tasks.put(('manual',None,callback))
+    def clear(self, callback):
+        with self.lock:
+            if not self.stop.is_set():
+                self.tasks.put(('manual', None, callback))
 
     def _run(self):
-        while not self.stop.is_set():
-            try:action,root,callback=self.tasks.get(timeout=self.interval)
-            except queue.Empty:action,root,callback='limit',None,None
-            if action=='stop':return
-            with self.lock:roots=(root,) if root is not None else tuple(self.roots)
-            combined=Result()
+        while True:
+            try:
+                action, root, callback = self.tasks.get(timeout=self.interval)
+            except queue.Empty:
+                action, root, callback = 'limit', None, None
+            if action == 'stop':
+                return
+            with self.lock:
+                roots = (root,) if root is not None else tuple(self.roots)
+            combined = Result()
             for current in roots:
                 try:
-                    report=maintain(current,reset=action!='limit',exclude=self.exclude,
-                                    protected=self.protected(),cutoff=self.started if action=='startup' else None)
-                    combined.files+=report.files;combined.freed+=report.freed;combined.failed.extend(report.failed)
-                except Exception as exc:combined.failed.append(f'{current}: {exc}')
+                    report = maintain(current, reset=action != 'limit',
+                                      exclude=() if action == 'shutdown' else self.exclude,
+                                      protected=self.protected(),
+                                      cutoff=self.started if action == 'startup' else None)
+                    combined.files += report.files
+                    combined.freed += report.freed
+                    combined.failed.extend(report.failed)
+                except Exception as exc:
+                    combined.failed.append(f'{current}: {exc}')
             if callback:
-                try:callback(combined)
-                except Exception:pass
+                try:
+                    callback(combined)
+                except Exception:
+                    pass
 
-    def close(self):
-        self.stop.set();self.tasks.put(('stop',None,None));self.thread.join(timeout=1)
+    def close(self, *, reset=False, wait=True):
+        with self.lock:
+            if not self.stop.is_set():
+                self.stop.set()
+                if reset:
+                    self.tasks.put(('shutdown', None, None))
+                self.tasks.put(('stop', None, None))
+        if wait:
+            self.thread.join(timeout=1)

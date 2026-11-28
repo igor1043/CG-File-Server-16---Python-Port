@@ -14,11 +14,28 @@ def run(output):
              'server16_py.stadium_match_assets','server16_py.match_state','server16_py.native_asset_cleanup',
              'server16_py.extra_scenes_panel','server16_py.substitution_audio','server16_py.substitution_events',
              'server16_py.substitution_audio_settings','server16_py.session_logs','server16_py.cache_maintenance','server16_py.session_storage',
-             'server16_py.scoreboard_options','server16_py.scoreboard_options_ui')
+             'server16_py.scoreboard_options','server16_py.scoreboard_options_ui',
+             'server16_py.net_assets','server16_py.net_settings_panel','server16_py.net_picker','server16_py.net_geometry',
+             'server16_py.stadium_details_panel','server16_py.pitch_customization','server16_py.pitch_preview','server16_py.pitch_settings_panel')
     result={'version':__version__,'frozen':bool(getattr(sys,'frozen',False)),'modules':{},'binaries':{},'ok':True}
     for name in modules:
         try:importlib.import_module(name);result['modules'][name]='ok'
         except Exception as e:result['modules'][name]=str(e);result['ok']=False
+    try:
+        import struct
+        from PIL import Image
+        from .net_assets import _encode_texture
+        texture=bytearray(32);struct.pack_into('<HH',texture,8,4,4);struct.pack_into('<H',texture,14,1)
+        encoded=_encode_texture(Image.new('RGB',(4,4),(128,128,255)),texture,normal=True)
+        result['net_mesh_bc5_encoder']=len(encoded)==48 and encoded[5]==7
+    except Exception as error:result['net_mesh_bc5_encoder']=str(error)
+    result['ok']=result['ok'] and result['net_mesh_bc5_encoder'] is True
+    try:
+        import numpy as np
+        solved=np.linalg.solve(np.array([[2.,0.],[0.,4.]]),np.array([4.,8.]))
+        result['pitch_preview_math']=bool(np.allclose(solved,[2.,2.]))
+    except Exception as error:result['pitch_preview_math']=str(error)
+    result['ok']=result['ok'] and result['pitch_preview_math'] is True
     for name in ('cgfs16_overlay.dll','fifa16_narration.dll','server16_first_person_v14.dll','FifaLibrary16.dll','career_jobs_runtime.dll'):
         p=root/'bin'/name;result['binaries'][name]=p.exists()
         if not p.exists():result['ok']=False

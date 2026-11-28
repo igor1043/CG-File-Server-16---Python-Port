@@ -5,7 +5,8 @@ from PIL import Image
 from .overlay_canvas import OverlayDraw, draw_focus_ring
 from .input_hints import navigation_hint, footer_y, panel_function_key
 from .match_audio_panel import MatchAudioPanel
-from .cloth_motion_switch import ClothMotionSwitch
+from .cloth_motion_switch import ClothMotionSwitch, SCENES
+from .cloth_settings_panel import ClothSettingsPanel
 from .native_feature_switch import UltrawideSwitch, LowDrivenShotSwitch
 from .career_feedback import show_ultrawide_restart
 from .first_person_runtime import first_person_runtime, fov_limits, HEAD_SMOOTHING
@@ -34,7 +35,7 @@ class MatchHubPanel:
         self.cloth_deadline = 0
 
     def back(self):
-        self.page = 'home'
+        self.page = 'graphics' if self.page == 'cloth' else 'home'
         self.child = None
         self.focus = 0
         self.message = ''
@@ -74,7 +75,7 @@ class MatchHubPanel:
         return [(i, (24, 98+i*pitch, 576, 98+i*pitch+height)) for i in range(len(self.items()))]
 
     def tick(self):
-        if self.child:
+        if self.child and self.page != 'cloth':
             self.child.tick()
             return
         now = time.monotonic()
@@ -83,7 +84,7 @@ class MatchHubPanel:
         if self.page == 'camera':
             runtime = self.camera()
             status = (runtime.status(), runtime.enabled, runtime.fov, runtime.mode, runtime.distance, runtime.profile)
-        elif self.page == 'graphics':
+        elif self.page in ('graphics', 'cloth'):
             live = self.cloth.live_enabled(pid=self.selector.app._resolve_fifa_pid())
             if self.cloth_pending:
                 if live == self.cloth_value:
@@ -92,7 +93,9 @@ class MatchHubPanel:
                 elif now >= self.cloth_deadline:
                     self.cloth_pending = False
                     self.message = 'Opção salva. Reinicie o FIFA para atualizar o módulo.'
-            status = (live, self.message, self.ultrawide.enabled(), self.low_driven_shot.enabled())
+            if self.page == 'graphics':
+                self.focus = min(self.focus, len(self.items())-1)
+            status = (live, self.cloth.enabled(), self.cloth.scene_mask(), self.message, self.ultrawide.enabled(), self.low_driven_shot.enabled())
             if features.GRASS_QUALITY_AVAILABLE:
                 grass=grass_quality_runtime(self.selector.app)
                 status += (grass.enabled, grass.active, grass.status())
@@ -135,12 +138,11 @@ class MatchHubPanel:
                         grass.set_enabled(not grass.enabled)
                         self.message=grass.status()
                     else:
-                        if not self.cloth.available():raise RuntimeError('Módulo de física de roupas indisponível.')
-                        self.cloth_value = not self.cloth_value
-                        self.cloth.set_enabled(self.cloth_value)
-                        self.cloth_pending = True
-                        self.cloth_deadline = time.monotonic()+3
-                        self.message = 'Aplicando física de roupas…'
+                        self.child = ClothSettingsPanel(self, lambda: (self.cloth.enabled(), self.cloth.scene_mask()),
+                                                        self.toggle_cloth, self.back)
+                        self.page = 'cloth'
+                        self.focus = 0
+                        self.message = ''
                 else:
                     runtime = self.camera()
                     if index == 0:runtime.configure(enabled=not runtime.enabled)
@@ -155,6 +157,26 @@ class MatchHubPanel:
                 self.message = str(exc)
                 self.selector.app.log('Match settings could not be applied', exc)
         self.selector.render()
+
+    def toggle_cloth(self, index):
+        if not self.selector.match_eligible() or self.selector.context != self.selector._context():
+            self.selector.close()
+            return
+        try:
+            if index == 0:
+                value = not self.cloth.enabled()
+                self.cloth.set_options(master=value)
+                self.cloth_value = value
+                self.cloth_pending = True
+                self.cloth_deadline = time.monotonic()+3
+                self.message = 'Aplicando física de roupas…'
+            else:
+                bit = SCENES[index-1][0]
+                self.cloth.set_options(changed=bit, values=self.cloth.scene_mask() ^ bit)
+                self.message = 'Preferência salva.'
+        except (OSError, ValueError) as exc:
+            self.message = str(exc)
+            self.selector.app.log('Match settings could not be applied', exc)
 
     def handle(self, kind, value):
         if self.child:
@@ -186,15 +208,15 @@ class MatchHubPanel:
         draw=OverlayDraw(image)
         draw.rounded_rectangle((0,0,599,self.HEIGHT-1),18,fill='white',outline='#e0e6ee')
         ink,muted,blue='#344651','#728397','#0968f8'
-        title={'home':'Ajustes da partida','graphics':'Gráficos','camera':'Câmera'}[self.page]
+        title={'home':'Ajustes da partida','graphics':'Gráficos','camera':'Câmera','cloth':'Física de roupas'}[self.page]
         draw.text((24,22),title,font=self.selector.font(24,True),fill=ink)
         caption={'home':'Personalize sem sair do jogo','graphics':'Ajustes disponíveis durante a partida',
-                 'camera':'No FIFA, selecione a câmera Profissional.'}[self.page]
+                 'cloth':'Escolha quando aplicar a física da camisa e do calção.', 'camera':'No FIFA, selecione a câmera Profissional.'}[self.page]
         draw.text((24,59),caption,font=self.selector.font(15),fill=muted)
         for (index,rect),(label,detail) in zip(self.targets(),self.items()):
             draw.rounded_rectangle(rect,10,fill='#f4f7fb',outline='#dbe3ed')
             if self.focus==index:draw_focus_ring(draw,rect)
-            switch=self.page=='graphics' and index<len(self.items())-1
+            switch=self.page=='graphics' and 0<index<len(self.items())-1
             available=390 if switch else 470 if not self.selector.controller_connected else 520
             draw.text((40,rect[1]+9),label,font=self.selector.font(18,True),fill=ink,max_width=available)
             draw.text((40,rect[1]+31),detail,font=self.selector.font(13),fill=muted,max_width=available)

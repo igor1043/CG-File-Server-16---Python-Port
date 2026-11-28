@@ -80,7 +80,7 @@ def atomic_write(path,data):
 
 class CompetitionIconImporter:
     def __init__(self,game,log=print):
-        self.game=Path(game);self.folder=self.game/ICONS;self.log=log;self.observed={};self.reported=set()
+        self.game=Path(game);self.folder=self.game/ICONS;self.log=log;self.observed={};self.converted={};self.reported=set()
     def _report(self,name,detail):
         key=(name,detail)
         if key not in self.reported:self.reported.add(key);self.log(f'Ícones das competições: {name}: {detail}')
@@ -116,11 +116,16 @@ class CompetitionIconImporter:
             try:
                 stamp=(path.stat().st_size,path.stat().st_mtime_ns);old=self.observed.get(path.name);self.observed[path.name]=stamp
                 if not force and old!=stamp:continue
+                targets={self.folder/kind/f'c{ident}.dds':kind for kind in ('calendar','cards')}
+                signature=(stamp,self._output_stamps(targets))
+                if not force and self.converted.get(path.name)==signature:continue
                 raw=path.read_bytes()
                 if (path.stat().st_size,path.stat().st_mtime_ns)!=stamp:continue
-                updates={self.folder/kind/f'c{ident}.dds':convert(raw,kind)[0] for kind in ('calendar','cards')}
+                updates={target:convert(raw,kind)[0] for target,kind in targets.items()}
                 changed={p:data for p,data in updates.items() if not p.is_file() or p.read_bytes()!=data}
-                if not changed:continue
+                if not changed:
+                    self.converted[path.name]=signature
+                    continue
                 before={p:p.read_bytes() if p.is_file() else None for p in changed}
                 backup=self.game/'runtime/backups/career_competition_icons'/str(time.time_ns())
                 for p,data in before.items():
@@ -132,9 +137,21 @@ class CompetitionIconImporter:
                         if data is None:p.unlink(missing_ok=True)
                         else:atomic_write(p,data)
                     raise
+                self.converted[path.name]=(stamp,self._output_stamps(targets))
                 installed+=1;self.log(f'Ícone {ident}: calendário e cards preparados da mesma imagem {path.name}.')
             except (OSError,ValueError,Image.DecompressionBombError) as exc:self._report(path.name,str(exc))
         return installed
+    @staticmethod
+    def _output_stamps(paths):
+        result=[]
+        for path in paths:
+            try:
+                stat=path.stat()
+                result.append((path,stat.st_size,stat.st_mtime_ns))
+            except FileNotFoundError:
+                result.append((path,None,None))
+        return tuple(result)
+
     @staticmethod
     def _write_if_changed(path,data):
         if not path.is_file() or path.read_bytes()!=data:atomic_write(path,data)

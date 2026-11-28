@@ -62,9 +62,9 @@ class CareerOptions:
     def clean(value):return str(value).replace('\t',' ').replace('\r',' ').replace('\n',' ')
 
     @contextmanager
-    def connection(self):
+    def connection(self, *, timeout=2):
         # Keep the requests beside this save's existing financial sidecar.
-        db=sqlite3.connect(Path(self.service.selected['path']).parent/'server16_loans.sqlite3',timeout=2)
+        db=sqlite3.connect(Path(self.service.selected['path']).parent/'server16_loans.sqlite3',timeout=timeout)
         try:
             with db:yield db
         finally:db.close()
@@ -90,18 +90,32 @@ class CareerOptions:
         try:
             state=json.loads((self.game/'ModCarrerMode/runtime/manager_market/state_ready.json').read_text(encoding='utf8'))
             if state['pid']!=pid or state['epoch']!=epoch or state['club']!=context['club_id'] or native_path(state['save'])!=native_path(svc.selected['path']):return None
-            with closing(sqlite3.connect(native_path(state['database']).as_uri()+'?mode=ro',uri=True,timeout=1)) as db:
+            with closing(sqlite3.connect(native_path(state['database']).as_uri()+'?mode=ro',uri=True,timeout=0)) as db:
                 lineage=db.execute('SELECT career FROM branches WHERE id=?',(state['branch'],)).fetchone()
                 if not lineage:return None
             scope=hashlib.sha256((lineage[0]+'|'+str(context['userid'])).encode()).hexdigest()
-        except (OSError,ValueError,KeyError,sqlite3.Error):return None
+        except sqlite3.Error as error:
+            if self.temporarily_locked(error):
+                raise
+            return None
+        except (OSError, ValueError, KeyError):
+            return None
         return context,profile,pid,epoch,today,scope
+
+    @staticmethod
+    def temporarily_locked(error):
+        return (getattr(error, 'sqlite_errorcode', 0) & 0xFF) in (sqlite3.SQLITE_BUSY, sqlite3.SQLITE_LOCKED)
 
     def tick(self):
         if time.monotonic()<self.next_tick:return
         svc=self.service;page=svc.live_page()
         self.next_tick=time.monotonic()+(.3 if '/server16/career' in page.casefold() else 2)
-        current=self.current() if svc.in_career(svc.live_page()) else None
+        try:
+            current = self.current() if svc.in_career(page) else None
+        except sqlite3.OperationalError as error:
+            if not self.temporarily_locked(error):
+                raise
+            return
         if not current:
             self.identity=None;self.token='';self.publish(0,0,0,0,False,[],[],[], 'Abra uma carreira de treinador e aguarde a leitura do save.');return
         context,profile,pid,epoch,today,scope=current
@@ -122,10 +136,14 @@ class CareerOptions:
             state=json.loads((self.game/'ModCarrerMode/runtime/manager_market/state_ready.json').read_text(encoding='utf8'))
             if state['pid']==pid and state['club']==context['club_id'] and native_path(state['save'])==native_path(svc.selected['path']):
                 uri=native_path(state['database']).as_uri()+'?mode=ro'
-                with closing(sqlite3.connect(uri,uri=True,timeout=1)) as db:
+                with closing(sqlite3.connect(uri,uri=True,timeout=0)) as db:
                     for club,rep in db.execute('SELECT club_id,reputation FROM clubs WHERE branch=?',(state['branch'],)):
                         if club in teams:teams[club]['reputation']=float(rep)
-        except (OSError,ValueError,KeyError,sqlite3.Error):pass
+        except sqlite3.Error as error:
+            if self.temporarily_locked(error):
+                return
+        except (OSError, ValueError, KeyError):
+            pass
         self.teams=teams
         request=self.root/'request.tsv'
         if request.exists():
@@ -153,9 +171,14 @@ class CareerOptions:
                     svc.confirm(action);self.message=''
                 else:raise ValueError('Opção desconhecida.')
             except (OSError,ValueError,KeyError,TypeError,sqlite3.Error) as exc:self.message=str(exc);svc.notify('options_error',self.message,dict(request_id=secrets.token_hex(8)))
-        with self.connection() as db:
-            db.execute('CREATE TABLE IF NOT EXISTS career_transfer_requests(scope TEXT,request_id TEXT,game_date INT,target INT,chance INT,accepted INT,next_date INT,PRIMARY KEY(scope,request_id))')
-            self.next_date=db.execute('SELECT MAX(next_date) FROM career_transfer_requests WHERE scope=? AND accepted=0 AND game_date<=?',(scope,today)).fetchone()[0] or 0
+        try:
+            with self.connection(timeout=0) as db:
+                db.execute('CREATE TABLE IF NOT EXISTS career_transfer_requests(scope TEXT,request_id TEXT,game_date INT,target INT,chance INT,accepted INT,next_date INT,PRIMARY KEY(scope,request_id))')
+                self.next_date=db.execute('SELECT MAX(next_date) FROM career_transfer_requests WHERE scope=? AND accepted=0 AND game_date<=?',(scope,today)).fetchone()[0] or 0
+        except sqlite3.OperationalError as error:
+            if not self.temporarily_locked(error):
+                raise
+            return
         nations=[dict(id=k,name=v) for k,v in data['nations'].items()]
         self.publish(pid,epoch,today,context['club_id'],not svc.busy and not svc.pending,nations,list(leagues.values()),list(teams.values()),self.message or svc.message)
 
@@ -164,7 +187,7 @@ class CareerOptions:
         try:
             stat=catalog.stat();version=(stat.st_size,stat.st_mtime_ns)
             if self.labels_version!=version:
-                with closing(sqlite3.connect(catalog.as_uri()+'?mode=ro',uri=True,timeout=1)) as db:
+                with closing(sqlite3.connect(catalog.as_uri()+'?mode=ro',uri=True,timeout=0)) as db:
                     self.country_labels=dict(db.execute('SELECT nation_id,name FROM country_catalog'))
                     self.league_labels=dict(db.execute('SELECT league_id,name FROM league_catalog'))
                 self.labels_version=version
