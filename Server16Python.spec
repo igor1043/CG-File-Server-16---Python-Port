@@ -81,7 +81,7 @@ exe = ServerEXE(
     a.binaries,
     a.datas,
     [],
-    name='Server16Python',
+    name='Server16_GOAT_V2',
     debug=False,
     bootloader_ignore_signals=False,
     strip=False,

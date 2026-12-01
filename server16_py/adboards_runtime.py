@@ -162,7 +162,7 @@ def prepare_server_adboards(app):
         try:
             if not app._is_target_process_running():
                 try:
-                    enabled=module_setting_enabled(SessionIniFile(game/'FSW/settings.ini'),'Adboards')
+                    enabled=app.module_enabled('Adboards')
                     app._adboards_ready = publish(game, root, ini, app.log, app._is_target_process_running,enabled=enabled)
                 except (OSError, ValueError, KeyError, struct.error, configparser.Error) as exc:
                     app.log('Placas animadas · preparação adiada', exc)

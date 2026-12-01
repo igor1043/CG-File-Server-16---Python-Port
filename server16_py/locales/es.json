@@ -232,5 +232,6 @@
   "storage.done": "Limpieza completada: {size} MB liberados en {count} archivos de caché.\n\nSe conservaron los datos de las carreras y los dos últimos diagnósticos.",
   "storage.busy": "{count} archivo(s) siguen en uso o sin acceso. Se reintentará la limpieza; no se contaron como espacio liberado.",
   "module.adboards": "Vallas personalizadas",
-  "message.adboards_next_launch": "Vallas: el cambio se aplica al volver a abrir FIFA."
+  "message.adboards_next_launch": "Vallas: el cambio se aplica al volver a abrir FIFA.",
+  "module.var_opening": "Apertura de la sala VAR"
 }

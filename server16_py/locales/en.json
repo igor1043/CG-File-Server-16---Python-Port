@@ -342,5 +342,6 @@
   "storage.done": "Cleanup completed: {size} MB released in {count} cache files.\n\nCareer data and the last two diagnostic records were preserved.",
   "storage.busy": "{count} file(s) remain locked or inaccessible. Cleanup will retry; they were not counted as released space.",
   "module.adboards": "Custom adboards",
-  "message.adboards_next_launch": "Adboards: change applies the next time FIFA opens."
+  "message.adboards_next_launch": "Adboards: change applies the next time FIFA opens.",
+  "module.var_opening": "VAR room opening"
 }

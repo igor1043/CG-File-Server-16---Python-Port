@@ -40,6 +40,8 @@ class AssetRuntimeFlowTests(unittest.TestCase):
         )
         self.runtime = AssetRuntime(self.app)
         self.runtime.update_audio_overview = Mock()
+        self.put('FSW/ScoreBoard/overlays/overlay_1.big',b'Native overlay')
+        self.put('FSW/ScoreBoard/globalcomponents/globalcomponents.big',b'Native components')
 
     def put(self, relative, data):
         path = self.root / relative
@@ -143,8 +145,7 @@ class AssetRuntimeFlowTests(unittest.TestCase):
                     original_copy(source, destination, **kwargs)
                 with patch.object(asset_runtime, "copy", side_effect=traced_copy):
                     self.runtime.apply_scoreboard_runtime()
-                self.assertEqual(copies, [("FSW/ScoreBoard", self.app.Scoredata / "game"),
-                                         (f"ScoreBoard/score-{index}", self.app.Scoredata)])
+                self.assertEqual(copies, [])  # final publication is staged, not copied over the live baseline
                 self.assertEqual((self.app.Scoredata / "game/native.big").read_bytes(), b"native")
                 self.assertEqual((self.app.Scoredata / "game/score.big").read_bytes(),
                                  f"scoreboard-{index}".encode() + b"!" * index)
@@ -219,7 +220,8 @@ class AssetRuntimeFlowTests(unittest.TestCase):
         self.app.fifaEXE = str(self.root / "fifa16.exe")
         self.app._is_target_process_running = Mock(return_value=False)
         self.app.competition_icons = Mock()
-        self.app._borderless = SimpleNamespace(launch=lambda launch: launch())
+        self.app.apply_scoreboard_runtime=Mock()
+        self.app._borderless=SimpleNamespace(launch=lambda callback:callback())
         with patch.object(app_module.subprocess, "Popen") as launch, \
              patch.object(app_module, "copy_if_exists", side_effect=AssertionError("launch must not copy assets")):
             Server16App.launch_fifa(self.app)

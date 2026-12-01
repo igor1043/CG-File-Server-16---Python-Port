@@ -62,3 +62,64 @@ class UltrawideSwitch(NativeFeatureSwitch):
 class LowDrivenShotSwitch(NativeFeatureSwitch):
     feature = 'low_driven_shot'
     module = 'low_driven_shot/low_driven_shot.dll'
+
+class VarOpeningSwitch(NativeFeatureSwitch):
+    """Only the pre-match VAR room cut; keep reviews and other scenes intact."""
+    feature = 'var_opening'
+    module = 'extra_scenes/extra_scenes.dll'
+
+    def __init__(self, game_directory):
+        super().__init__(game_directory)
+        self.ini = self.mods.parent / 'config' / 'extra_scenes.ini'
+
+    def available(self):
+        return (self.mods / self.module).is_file() and (self.mods / 'server16_overlay/cgfs16_overlay.dll').is_file()
+
+    def _document(self):
+        data = self.ini.read_bytes() if self.ini.exists() else b''
+        encoding = 'utf-8-sig' if data.startswith(b'\xef\xbb\xbf') else 'utf-8'
+        try:
+            return data.decode(encoding), encoding
+        except UnicodeDecodeError:
+            return data.decode('cp1252'), 'cp1252'
+
+    def enabled(self):
+        try:
+            text, _ = self._document()
+            section = re.search(r'(?mis)^\s*\[var_opening\][^\r\n]*(?:\r?\n|$)(.*?)(?=^\s*\[|\Z)', text)
+            value = re.search(r'(?mi)^[ \t]*enabled[ \t]*=[ \t]*1[ \t]*(?:[;#][^\r\n]*)?\r?$', section[1]) if section else None
+            return bool(self.available() and value)
+        except (OSError, UnicodeError):
+            return False
+
+    def set_enabled(self, enabled):
+        if not self.available():
+            raise FileNotFoundError('O módulo da abertura do VAR não está instalado nesta pasta do FIFA.')
+        text, encoding = self._document()
+        newline = '\r\n' if '\r\n' in text else '\n'
+        section = re.search(r'(?mis)^\s*\[var_opening\][^\r\n]*(?:\r?\n|$)(.*?)(?=^\s*\[|\Z)', text)
+        value = str(int(bool(enabled)))
+        if section:
+            body = section[1]
+            key = r'(?mi)^([ \t]*enabled[ \t]*=[ \t]*)[01]([^\r\n]*)'
+            if re.search(key, body):
+                body = re.sub(key, lambda m: m[1] + value + m[2], body)
+            else:
+                if re.search(r'(?mi)^[ \t]*enabled[ \t]*=', body):
+                    raise ValueError('O valor enabled da abertura do VAR deve ser 0 ou 1.')
+                body = 'enabled=' + value + newline + body
+            text = text[:section.start(1)] + body + text[section.end(1):]
+        else:
+            text += (newline if text and not text.endswith(('\r', '\n')) else '') + '[var_opening]' + newline + 'enabled=' + value + newline
+        self.ini.parent.mkdir(parents=True, exist_ok=True)
+        temporary = self.ini.with_name(self.ini.name + f'.{os.getpid()}.tmp')
+        try:
+            temporary.write_bytes(text.encode(encoding))
+            os.replace(temporary, self.ini)
+        finally:
+            if temporary.exists(): temporary.unlink()
+
+
+class DynamicBroadcastSwitch(NativeFeatureSwitch):
+    feature = 'dynamic_broadcast'
+    module = 'dynamic_broadcast/dynamic_broadcast.dll'

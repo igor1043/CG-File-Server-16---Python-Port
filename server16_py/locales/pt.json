@@ -281,5 +281,6 @@
   "storage.done": "Limpeza concluída: {size} MB liberados em {count} arquivos de cache.\n\nForam preservados os dados das carreiras e as duas últimas evidências de diagnóstico.",
   "storage.busy": "{count} arquivo(s) permaneceram em uso ou sem acesso. A limpeza será tentada novamente; eles não foram contados como espaço liberado.",
   "module.adboards": "Adboards personalizados",
-  "message.adboards_next_launch": "Adboards: alteração aplicada na próxima abertura do FIFA."
+  "message.adboards_next_launch": "Adboards: alteração aplicada na próxima abertura do FIFA.",
+  "module.var_opening": "Abertura da sala do VAR"
 }

@@ -31,7 +31,7 @@ from .match_string_patcher import patch_match_string
 from .assignment_runtime import AssignmentRuntime
 from .camera_runtime import CameraPreset, CameraRuntime
 from .cloth_motion_switch import ClothMotionSwitch
-from .native_feature_switch import UltrawideSwitch, LowDrivenShotSwitch
+from .native_feature_switch import UltrawideSwitch, LowDrivenShotSwitch, DynamicBroadcastSwitch
 from .career_feedback import show_ultrawide_restart
 from .competition_icons import CompetitionIconService
 from .shutdown import cleanup_step, bounded_cleanup, finish_frozen_process, close_owned_readers
@@ -129,9 +129,17 @@ class Server16App(tk.Tk):
         self.resource_dir = self._resolve_resource_dir()
         self.icon_path = self._resolve_icon_path()
         self._window_icon_image = None
-        self.log_path = self.base_dir / "runtime" / "server16.log"
+        from .edition_runtime import ControllerLease, InstanceAlreadyRunning, preferences
+        from . import EDITION_ID
+        try:
+            self._controller_lease = ControllerLease(self.base_dir)
+        except InstanceAlreadyRunning as exc:
+            messagebox.showwarning("Server16", str(exc), parent=self)
+            self.destroy()
+            raise SystemExit(0)
+        self.log_path = self.base_dir / "runtime" / ("server16-" + EDITION_ID + ".log")
         self.log_path.parent.mkdir(parents=True, exist_ok=True)
-        self.settings = SettingsStore(self.base_dir / "runtime" / "settings.json")
+        self.settings = SettingsStore(preferences(self.base_dir))
         self.show_stadium_loading_var = tk.BooleanVar(value=self.settings.show_stadium_loading_notification)
         self.keep_open_var = tk.BooleanVar(value=self.settings.keep_open_on_game_close)
         self.random_stadium_selection_var = tk.BooleanVar(value=self.settings.random_stadium_selection)
@@ -500,7 +508,7 @@ class Server16App(tk.Tk):
     def _apply_main_localization(self) -> None:
         window = self._window()
         try:
-            window.title(self.tr("app.title"))
+            window.title(self.tr("app.title") + " · FIFA Friends GOAT V2")
         except Exception:
             pass
         if self.start_overlay_button is not None:
@@ -606,12 +614,16 @@ class Server16App(tk.Tk):
             "ClothPhysics": "module.cloth_physics",
             "Ultrawide": "module.ultrawide",
             "LowDrivenShot": "module.low_driven_shot",
+            "DynamicBroadcast": "module.dynamic_broadcast",
             "Adboards": "module.adboards",
+            "VarOpening": "module.var_opening",
         }
         for name, check in self.module_checks.items():
             label=self.tr(module_map.get(name,name))
             if name=='Adboards' and label=='module.adboards':
                 label={'pt':'Adboards personalizados','en':'Custom adboards','es':'Vallas personalizadas'}.get(self.localization.language,'Custom adboards')
+            if name=='VarOpening' and label=='module.var_opening':
+                label={'pt':'Abertura da sala do VAR','en':'VAR room opening','es':'Apertura de la sala VAR'}.get(self.localization.language,'VAR room opening')
             check.configure(text=label)
         if hasattr(self,"cloth_physics_note"):
             self.cloth_physics_note.configure(text=self.tr("module.cloth_physics_note"))
@@ -619,6 +631,7 @@ class Server16App(tk.Tk):
             self.ultrawide_restart_note.configure(text=self.tr("module.ultrawide_restart_note"))
         if hasattr(self, "_borderless"):
             self._borderless.localize()
+
 
     def _apply_camera_localization(self) -> None:
         if self.camera_select_button is not None:
@@ -976,7 +989,7 @@ class Server16App(tk.Tk):
 
     def _build_ui(self) -> None:
         root = tk.Toplevel(self)
-        root.title(self.tr("app.title"))
+        root.title(self.tr("app.title") + " · FIFA Friends GOAT V2")
         root.geometry("1024x680")
         root.minsize(980, 640)
         root.protocol("WM_DELETE_WINDOW", self.on_close)
@@ -1886,7 +1899,9 @@ class Server16App(tk.Tk):
             "DiscordRPC",
             "ClothPhysics",
             "LowDrivenShot",
+            "DynamicBroadcast",
             "Adboards",
+            "VarOpening",
         ]
         for idx, name in enumerate(module_names):
             initial = self._discord_rpc_enabled if name == "DiscordRPC" else False
@@ -1937,6 +1952,7 @@ class Server16App(tk.Tk):
             command=self._run_regen_bh,
         )
         self._regen_bh_btn.pack(fill="x", padx=12, pady=(0, 10))
+
 
     def _toggle_discord_rpc(self) -> None:
         """Toggle DiscordRPC on/off and save to settings."""
@@ -2851,10 +2867,15 @@ class Server16App(tk.Tk):
         return paths[0]
 
     def _load_module_states(self) -> None:
+        from .native_feature_switch import VarOpeningSwitch
         self._refresh_career_idle_background()
         module_names = ["Stadium", "TvLogo", "ScoreBoard", "Movies", "Autorun", "StadiumNet", "Chants", "StadiumName", "AwayChants", "AwayClubSong", "TeamEntrance", "Adboards"]
         ensure_audio_module_defaults(self.settings_ini)
         self.module_states = {name: module_setting_enabled(self.settings_ini, name) for name in module_names}
+        if "CUSTOM_ADBOARDS_ENABLED" not in self.settings.data:
+            self.settings.data["CUSTOM_ADBOARDS_ENABLED"] = self.module_states["Adboards"]
+            self.settings.save()
+        self.module_states["Adboards"] = bool(self.settings.data["CUSTOM_ADBOARDS_ENABLED"])
         previous_rpc_state = self._discord_rpc_enabled
         discord_ini_value = self.settings_ini.read("DiscordRPC", "Modules")
         if discord_ini_value in {"0", "1"}:
@@ -2872,6 +2893,8 @@ class Server16App(tk.Tk):
         except (OSError, ValueError) as exc:
             self.log("Ultrawide background could not be selected", exc)
         self.module_states["LowDrivenShot"] = LowDrivenShotSwitch(self.exedir).enabled()
+        self.module_states["VarOpening"] = VarOpeningSwitch(self.exedir).enabled()
+        self.module_states["DynamicBroadcast"] = DynamicBroadcastSwitch(self.exedir).enabled()
         loaded = ", ".join(
             f"{name}={'1' if enabled else '0'}"
             for name, enabled in self.module_states.items()
@@ -2888,7 +2911,15 @@ class Server16App(tk.Tk):
         if discord_var is not None:
             discord_var.set(self._discord_rpc_enabled)
 
+
     def module_enabled(self, name: str) -> bool:
+        if name == "DynamicBroadcast":
+            return DynamicBroadcastSwitch(self.exedir).enabled()
+        if name == "Adboards":
+            return bool(self.settings.data.get("CUSTOM_ADBOARDS_ENABLED", False))
+        if name == "VarOpening":
+            from .native_feature_switch import VarOpeningSwitch
+            return VarOpeningSwitch(self.exedir).enabled()
         if name in ("Ultrawide", "LowDrivenShot"):
             return (UltrawideSwitch if name=="Ultrawide" else LowDrivenShotSwitch)(self.exedir).enabled()
         if name == "ClothPhysics":
@@ -2900,6 +2931,7 @@ class Server16App(tk.Tk):
         enabled = module_setting_enabled(self.settings_ini, name)
         self.module_states[name] = enabled
         return enabled
+
 
     def _open_settings_editor(self, editor_key: str, title: str, specs, initial_section: str | None = None) -> None:
         self.prepare_floating_window()
@@ -3246,6 +3278,8 @@ class Server16App(tk.Tk):
             self.after(100,self.launch_fifa)
             return
         try:
+            from .edition_runtime import activate as activate_edition
+            activate_edition(self.exedir)
             from .loose_ui import activate, TARGETS
             from .ultrawide_background import NATIVE, NOTFOUND, PRESSSTART
             targets = TARGETS | {path.as_posix().casefold() for path in (NATIVE, NOTFOUND, PRESSSTART)}
@@ -3256,6 +3290,12 @@ class Server16App(tk.Tk):
         except Exception as exc:
             self.log('Career/panorama UI activation unavailable', exc)
             messagebox.showerror(self.tr('message.fifa16'), str(exc))
+            return
+        try:
+            self.apply_scoreboard_runtime()
+        except Exception as exc:
+            self.log("Pre-launch scoreboard preparation failed", exc)
+            messagebox.showerror(self.tr("message.fifa16"), str(exc))
             return
         self.competition_icons.prepare(self.exedir, force=True)
         diagnostics = getattr(self, '_startup_diagnostics', None)
@@ -3756,6 +3796,30 @@ class Server16App(tk.Tk):
     def _on_module_toggle(self, name: str, var: tk.BooleanVar) -> None:
         """Called when user clicks a module toggle. Saves state to settings.ini."""
         enabled = var.get()
+        if name == "DynamicBroadcast":
+            switch = DynamicBroadcastSwitch(self.exedir)
+            try:
+                switch.set_enabled(enabled)
+            except (OSError, ValueError) as exc:
+                var.set(switch.enabled())
+                messagebox.showerror(self.tr("module.dynamic_broadcast"), str(exc), parent=self)
+                return
+            self.module_states[name] = enabled
+            self.log(f"Dynamic Broadcast {'enabled' if enabled else 'disabled'}; Transmissao 2 live configuration saved")
+            return
+        if name == "VarOpening":
+            from .native_feature_switch import VarOpeningSwitch
+            switch = VarOpeningSwitch(self.exedir)
+            try:
+                switch.set_enabled(enabled)
+            except (OSError, ValueError, UnicodeError) as exc:
+                var.set(switch.enabled())
+                self.log("VAR opening switch failed", exc)
+                messagebox.showerror(self.tr("module.var_opening"), str(exc), parent=self)
+                return
+            self.module_states[name] = enabled
+            self.log(f"VAR opening {'enabled' if enabled else 'disabled'}; reviews and other scenes preserved")
+            return
         if name in ("Ultrawide", "LowDrivenShot"):
             switch=(UltrawideSwitch if name=="Ultrawide" else LowDrivenShotSwitch)(self.exedir)
             previous = switch.enabled()
@@ -3784,6 +3848,12 @@ class Server16App(tk.Tk):
             self.module_states[name]=enabled
             self.log(f"Cloth physics {'enabled' if enabled else 'disabled'}; live control and next launch updated")
             return
+        if name == "Adboards":
+            self.settings.data["CUSTOM_ADBOARDS_ENABLED"] = bool(enabled)
+            self.settings.save()
+            self.module_states[name] = bool(enabled)
+            self._set_process_status(self.tr("message.adboards_next_launch"), self.accent)
+            return
         self.settings_ini.write(name, "1" if enabled else "0", "Modules")
         self.settings_ini.save()
         self.module_states[name] = enabled
@@ -3795,6 +3865,7 @@ class Server16App(tk.Tk):
         if name == "TeamEntrance" and not enabled:
             self.entrance_runtime.reset()
         self.log(f"Module '{name}' {'enabled' if enabled else 'disabled'} by user")
+
 
     def poll_process(self) -> None:
         if self._closing:
@@ -3819,6 +3890,14 @@ class Server16App(tk.Tk):
                 if cleanup and cleanup.pulse() and self._should_auto_apply_runtime(self.lastpagename):
                     self._last_runtime_signature=None
                     self.refresh_live_context(self.lastpagename)
+            elif running:
+                # Module discovery/access can fail while the same FIFA is
+                # still alive. Never close the Server or restore assets here.
+                self._set_process_status(self.status_text("reading_page"), self.gold)
+                now = time.monotonic()
+                if now - getattr(self, '_attachment_pending_log_at', 0) >= 10:
+                    self._attachment_pending_log_at = now
+                    self.log("FIFA process still running; attachment pending; session and assets preserved")
             else:
                 self._sync_page_banner("Process not running")
                 self._set_process_status(self.status_text("waiting_fifa"), self.accent)
@@ -3826,9 +3905,13 @@ class Server16App(tk.Tk):
                     self._match_audio_ended = True
                     self._reset_team_entrance()
                     self._reset_chants_state()
-                    if self.settings.keep_open_on_game_close:
-                        self.log("Game process ended; keeping server open")
-                        self._restore_native_runtime_assets()
+                    exit_code = self.memory.exit_code()
+                    crashed = bool(diagnostics and diagnostics.game_exit_seen(exit_code))
+                    if self.settings.keep_open_on_game_close or exit_code != 0 or crashed:
+                        detail = 'unavailable' if exit_code is None else f'0x{exit_code:08x}'
+                        self.log(f"Game process ended ({detail}); keeping server open; abnormal/unknown exits preserve diagnostics")
+                        if exit_code is not None:
+                            self._restore_native_runtime_assets()
                         self.memory.close()
                         self._attached_once = False
                         self._clear_live_context()
@@ -3846,6 +3929,7 @@ class Server16App(tk.Tk):
             self.log("Polling error", exc, exc_info=sys.exc_info())
         if not self._closing:
             self._poll_job = self.after(500, self.poll_process)
+
 
     def stats_loop(self) -> None:
         if self._closing:
@@ -4388,6 +4472,9 @@ class Server16App(tk.Tk):
                 self.log(f"Pointer trace {name} failed", exc, exc_info=sys.exc_info())
 
     def apply_all_runtime(self) -> bool:
+        cleanup = getattr(self, '_native_asset_cleanup', None)
+        if cleanup is not None and cleanup.pending:
+            return False
         self.log(f"Applying runtime HID={self.HID} AID={self.AID} TOUR={self.TOURNAME} ROUND={self.TOURROUNDID} STAD={self.STADID}")
         self._set_progress(5, "Applying runtime")
         self.entrance_props_runtime.prepare_match()
@@ -4404,6 +4491,13 @@ class Server16App(tk.Tk):
         for name, apply in steps:
             try:
                 apply()
+                # The stadium step may just have queued native restoration.
+                # Do not mark this fixture applied or publish a scoreboard
+                # that the outstanding background transaction would overwrite.
+                cleanup = getattr(self, '_native_asset_cleanup', None)
+                if cleanup is not None and cleanup.pending:
+                    self._set_progress(5, 'Aguardando restauração antes de aplicar o placar')
+                    return False
             except Exception as exc:
                 failures.append(name)
                 self.log(f'Match asset module failed ({name}); remaining modules will continue', exc)
@@ -4591,6 +4685,15 @@ class Server16App(tk.Tk):
                 self.log("Shutdown: waiting for the current file operation")
                 self.after(100, self._retry_close)
             return
+        diagnostics = getattr(self, '_startup_diagnostics', None)
+        if diagnostics is not None:
+            diagnostics.begin_close()
+            if diagnostics.finalizing():
+                if not getattr(self, '_close_pending', False):
+                    self._close_pending = True
+                    self.log("Shutdown: finishing the diagnostic ZIP before clearing logs")
+                    self.after(100, self._retry_close)
+                return
         self._closing = True
         def step(label, action):
             return cleanup_step(label, action, self.log)
@@ -4662,9 +4765,11 @@ class Server16App(tk.Tk):
 
         finish_after_logs()
 
+
     def _retry_close(self) -> None:
         self._close_pending = False
         self.on_close()
+
 
 
 def main(splash=None) -> None:

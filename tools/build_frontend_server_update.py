@@ -41,8 +41,10 @@ def replace_functions(original, updated, paths):
     return original
 
 
-def build(server,output,modules=MODULES,allow_new=False,preserve_offsets=False,function_overrides=None):
+def build(server,output,modules=MODULES,allow_new=False,preserve_offsets=False,function_overrides=None,remove_modules=()):
     modules=tuple(modules)
+    remove_modules=set(remove_modules)
+    if remove_modules.intersection(modules):raise ValueError('A module cannot be updated and removed')
     function_overrides=function_overrides or {}
     if not modules or any((name!='server16_py' and not name.startswith('server16_py.')) or
                           not all(part.isidentifier() for part in name.split('.')) for name in modules):
@@ -65,6 +67,7 @@ def build(server,output,modules=MODULES,allow_new=False,preserve_offsets=False,f
     payload=bytearray(previous if preserve_offsets else previous[:17]);pyz_toc=[]
     sources={}
     for name,(kind,offset,length) in pyz.toc.items():
+        if name in remove_modules:continue
         chunk=previous[offset:offset+length]
         if preserve_offsets and name not in modules:
             pyz_toc.append((name,(kind,offset,length)))
@@ -113,10 +116,11 @@ def build(server,output,modules=MODULES,allow_new=False,preserve_offsets=False,f
         assert payload[12:len(previous)]==previous[12:]
         for name,(kind,offset,length) in pyz.toc.items():assert payload[offset:offset+length]==previous[offset:offset+length],name
     assert updated.options==archive.options and updated.toc.keys()==archive.toc.keys()
-    assert set(updated_pyz.toc)==set(pyz.toc)|set(modules)
+    assert set(updated_pyz.toc)==(set(pyz.toc)|set(modules))-remove_modules
     for name in archive.toc:
         if name!='PYZ.pyz':assert updated.extract(name)==archive.extract(name),name
     for name,(kind,offset,length) in pyz.toc.items():
+        if name in remove_modules:continue
         new_kind,new_offset,new_length=updated_pyz.toc[name]
         assert kind==new_kind
         if name not in modules:
@@ -136,6 +140,7 @@ def build(server,output,modules=MODULES,allow_new=False,preserve_offsets=False,f
             'preserved_python_modules':len(set(pyz.toc)-set(modules))}
     report['live_import_offsets_preserved']=bool(preserve_offsets)
     report['function_overrides']=function_overrides
+    report['removed_modules']=sorted(remove_modules)
     output.with_suffix('.json').write_text(json.dumps(report,indent=2),encoding='utf8')
     print(json.dumps(report,indent=2))
     return report

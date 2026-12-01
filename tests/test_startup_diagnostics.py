@@ -12,8 +12,45 @@ from types import SimpleNamespace
 import zipfile
 
 from server16_py.startup_diagnostics import (StartupSession, StartupDiagnostics, audit_files,
-                                           file_evidence, version_info, log_marker, session_log, crash_summary)
+                                           file_evidence, version_info, log_marker, session_log, crash_summary, feature_settings)
 
+
+class FeatureSettingsTests(unittest.TestCase):
+    def test_hashing_can_stop_between_chunks_during_shutdown(self):
+        with tempfile.TemporaryDirectory() as directory:
+            path=Path(directory)/'large.big';path.write_bytes(b'x'*(3*1024*1024))
+            stop=Mock(side_effect=[False,True])
+            result=file_evidence(path,stopped=stop)
+            self.assertTrue(result['hash_cancelled']);self.assertNotIn('sha256',result)
+
+    def test_close_signals_background_capture_and_rejects_new_sessions(self):
+        import threading
+        with tempfile.TemporaryDirectory() as directory:
+            root=Path(directory);diagnostics=StartupDiagnostics(root,root,'test',Mock())
+            session=SimpleNamespace(stopped=threading.Event(),wakeup=threading.Event(),thread=SimpleNamespace(is_alive=lambda:True))
+            diagnostics.sessions={1:session};diagnostics.begin_close()
+            self.assertTrue(session.stopped.is_set());self.assertTrue(session.wakeup.is_set())
+            self.assertTrue(diagnostics.finalizing());diagnostics.attach(123,root/'fifa16.exe')
+            self.assertEqual(len(diagnostics.sessions),1)
+    def test_flags_and_native_mode_are_collected_without_secrets(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root=Path(directory)
+            config=root/'ModCarrerMode/config/extra_scenes.ini';config.parent.mkdir(parents=True)
+            config.write_text('[var_opening]\nenabled=0\nvideo=1\nsecret=never copy\n[var_review]\nenabled=1\n')
+            cloth=root/'ModCarrerMode/mods/cloth_motion';cloth.mkdir(parents=True)
+            (cloth/'cloth_motion.ini').write_text('[cloth_motion]\nenabled=0\nsecret=never copy\n')
+            (cloth/'runtime_state.txt').write_text('CM1 123 5000 0')
+            (cloth.parent/'enabled.txt').write_text('server16_overlay/cgfs16_overlay.dll\nextra_scenes/extra_scenes.dll\n')
+            result=feature_settings(root)
+            self.assertEqual(result['ModCarrerMode/config/extra_scenes.ini']['var_opening']['enabled'],'0')
+            self.assertFalse(result['modules_listed']['cloth_motion/cloth_motion.dll'])
+            self.assertFalse(result['cloth_runtime']['active'])
+            self.assertNotIn('secret',json.dumps(result))
+            session=StartupSession(root/'report',123,root/'fifa16.exe',{'files':[]},'test')
+            session.finish()
+            with zipfile.ZipFile(root/'report.zip') as bundle:
+                self.assertIn('feature_flags.json',bundle.namelist())
+                self.assertNotIn(b'never copy',bundle.read('feature_flags.json'))
 
 class StartupDiagnosticsTests(unittest.TestCase):
     def test_exact_hash_missing_divergent_and_traversal(self):
@@ -167,6 +204,9 @@ class StartupDiagnosticsTests(unittest.TestCase):
             (root/'crash.dmp').write_bytes(data)
             (root/'old.dmp').write_bytes(data);os.utime(root/'old.dmp',(1,1))
             self.assertEqual(crash_summary(root/'crash.dmp')['exception_code'],'0xc0000005')
+            diagnostics=StartupDiagnostics(root,root,'test',Mock())
+            diagnostics.current=session
+            self.assertTrue(diagnostics.game_exit_seen(0))
             session.finish()
             self.assertEqual(len(session.state['crash_dumps']),1)
             self.assertEqual(session.state['crash_dumps'][0]['association'],'matching_pid')
