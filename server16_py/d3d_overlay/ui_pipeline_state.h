@@ -1,7 +1,16 @@
 #pragma once
 #include <d3d11_1.h>
+#include <d3d11_3.h>
+#include <wrl/client.h>
 
 namespace clubgfx {
+struct NativeContext {
+ Microsoft::WRL::ComPtr<ID3D11DeviceContext4> owner;
+ ID3D11DeviceContext* value;
+ explicit NativeContext(ID3D11DeviceContext* candidate):value(candidate){
+  if(candidate&&SUCCEEDED(candidate->QueryInterface(__uuidof(ID3D11DeviceContext4),reinterpret_cast<void**>(owner.GetAddressOf()))))value=owner.Get();
+ }
+};
 // The UI owns a complete D3D11 state object. Restoring the game's state does
 // not replay individual IA bindings through animation/material interception.
 struct UiPipelineState {
@@ -25,6 +34,10 @@ struct UiPipelineState {
  }
  bool enter(ID3D11DeviceContext* candidate){
   if(active||!candidate||candidate->GetType()!=D3D11_DEVICE_CONTEXT_IMMEDIATE)return false;
+  // ReShade 0.16 wraps Context1 and caches OM state, but forwards newer
+  // interface queries to the actual runtime. Its native COM interface lets
+  // an isolated UI pass avoid changing that wrapper's game-state cache.
+  NativeContext native(candidate);candidate=native.value;
   ID3D11Device* owner=nullptr;candidate->GetDevice(&owner);if(!owner)return false;
   if(owner!=device){clear();device=owner;owner=nullptr;}
   if(owner)owner->Release();

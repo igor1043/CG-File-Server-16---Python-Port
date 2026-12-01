@@ -3,6 +3,7 @@
 #include "ultrawide_bridge.h"
 #include "ultrawide_math.h"
 #include "ultrawide_background.h"
+#include "var_room_feed.h"
 #include <d3d11_3.h>
 #include <shlobj.h>
 #include <stdio.h>
@@ -30,6 +31,7 @@ static bool final_pass,scene_copied,ready;
 struct ImageRange {uintptr_t first,last;};
 static ImageRange game_images[2];
 static ultrawide::Backgrounds backgrounds;
+static var_feed::Replay varReplay;
 static unsigned seen_artwork;
 static thread_local bool overlay,inside;
 typedef void (STDMETHODCALLTYPE *DrawFn)(ID3D11DeviceContext*,UINT,UINT);
@@ -210,10 +212,18 @@ struct UiDraw {
         if(backgroundView){ctx->PSSetShaderResources(0,1,&backgroundView);backgroundView->Release();}
     }
 };
-static void STDMETHODCALLTYPE draw_hook(ID3D11DeviceContext*c,UINT a,UINT b){UiDraw guard(c,_ReturnAddress());draw_original(c,a,b);}
-static void STDMETHODCALLTYPE indexed_hook(ID3D11DeviceContext*c,UINT a,UINT b,INT d){UiDraw guard(c,_ReturnAddress());indexed_original(c,a,b,d);}
+static void STDMETHODCALLTYPE draw_hook(ID3D11DeviceContext*c,UINT a,UINT b){if(var_feed::lightingDraw){draw_original(c,a,b);return;}UiDraw guard(c,_ReturnAddress());draw_original(c,a,b);}
+static void STDMETHODCALLTYPE indexed_hook(ID3D11DeviceContext*c,UINT a,UINT b,INT d){
+    if(var_feed::lightingDraw){indexed_original(c,a,b,d);return;}
+    UiDraw guard(c,_ReturnAddress());
+    indexed_original(c,a,b,d);
+}
 static void STDMETHODCALLTYPE instanced_hook(ID3D11DeviceContext*c,UINT a,UINT b,UINT d,UINT e){UiDraw guard(c,_ReturnAddress());instanced_original(c,a,b,d,e);}
-static void STDMETHODCALLTYPE indexed_instanced_hook(ID3D11DeviceContext*c,UINT a,UINT b,UINT d,INT e,UINT f){UiDraw guard(c,_ReturnAddress());indexed_instanced_original(c,a,b,d,e,f);}
+static void STDMETHODCALLTYPE indexed_instanced_hook(ID3D11DeviceContext*c,UINT a,UINT b,UINT d,INT e,UINT f){
+    if(var_feed::lightingDraw){indexed_instanced_original(c,a,b,d,e,f);return;}
+    UiDraw guard(c,_ReturnAddress());
+    indexed_instanced_original(c,a,b,d,e,f);
+}
 static void STDMETHODCALLTYPE auto_hook(ID3D11DeviceContext*c){UiDraw guard(c,_ReturnAddress());auto_original(c);}
 static void STDMETHODCALLTYPE indirect_hook(ID3D11DeviceContext*c,ID3D11Buffer*b,UINT offset){UiDraw guard(c,_ReturnAddress());indirect_original(c,b,offset);}
 static void STDMETHODCALLTYPE indexed_indirect_hook(ID3D11DeviceContext*c,ID3D11Buffer*b,UINT offset){UiDraw guard(c,_ReturnAddress());indexed_indirect_original(c,b,offset);}
@@ -285,12 +295,18 @@ static void publish_status() {
     fclose(out);MoveFileExW(temp,status_path,MOVEFILE_REPLACE_EXISTING);
 }
 }
+extern "C" __declspec(dllexport) BOOL WINAPI Fifa16VarPresentationReady(uint64_t request){return varReplay.presentationReady(request);}
 void ultrawide_initialize(HMODULE owner,void (*logger)(const char *)) {
     locate_game_images();
     log_line=logger;wchar_t path[MAX_PATH];GetModuleFileNameW(owner,path,_countof(path));
     wchar_t *last=wcsrchr(path,L'\\');if(!last)return;*last=0;
     _snwprintf_s(ini,_countof(ini),_TRUNCATE,L"%s\\..\\ultrawide\\ultrawide.ini",path);
     _snwprintf_s(status_path,_countof(status_path),_TRUNCATE,L"%s\\..\\ultrawide\\runtime_state.txt",path);
+    wchar_t gamePath[MAX_PATH]{},feedLayout[MAX_PATH]{};
+    GetModuleFileNameW(nullptr,gamePath,_countof(gamePath));
+    if(wchar_t* leaf=wcsrchr(gamePath,L'\\'))*leaf=0;
+    _snwprintf_s(feedLayout,_countof(feedLayout),_TRUNCATE,L"%s\\data\\sceneassets\\var_room\\feed.bin",gamePath);
+    varReplay.init(feedLayout,logger);
     wchar_t standard[MAX_PATH],wide[MAX_PATH];
     const wchar_t *stems[]={L"st_bootflow",L"notfound",L"pressstart"};
     for(unsigned i=0;i<_countof(stems);++i) {
@@ -331,7 +347,7 @@ void ultrawide_present(IDXGISwapChain *sc) {
     ID3D11Device *device=nullptr;ID3D11DeviceContext *ctx=nullptr;
     if(FAILED(sc->GetDevice(__uuidof(ID3D11Device),(void**)&device)))return;
     device->GetImmediateContext(&ctx);device->Release();
-    if(ctx){if(!install_context(ctx))ready=false;ctx->Release();}
+    if(ctx){if(!install_context(ctx))ready=false;else varReplay.present(ctx,sc,now);ctx->Release();}
     ID3D11Resource *buffer=nullptr;
     if(SUCCEEDED(sc->GetBuffer(0,__uuidof(ID3D11Resource),(void**)&buffer))) {
         // Do not retain the swapchain buffer: that would block ResizeBuffers.
