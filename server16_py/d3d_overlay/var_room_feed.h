@@ -78,7 +78,7 @@ public:
         _snwprintf_s(texturePath,_countof(texturePath),_TRUNCATE,L"%s\\textures.rx3",directory);
         _snwprintf_s(idlePath,_countof(idlePath),_TRUNCATE,L"%s\\idle.bin",directory);
         loadedIdle=seated.load(idlePath);
-        if(logger)logger("VAR_FEED_READY: revision=2, full-screen GPU video, 1280x720, synchronized opening snapshot");
+        if(logger)logger("VAR_FEED_READY: revision=3, native D3D11.1 isolated passes, 1280x720, synchronized opening snapshot");
     }
     BOOL presentationReady(uint64_t id){
         if(!id||publishedRequest.load(std::memory_order_acquire)!=id)return FALSE;
@@ -88,16 +88,20 @@ public:
     }
     void present(ID3D11DeviceContext* ctx,IDXGISwapChain* chain,uint64_t now){
         if(!layout.size||!ctx||!TryAcquireSRWLockExclusive(&lock))return;
+        // Create our depth views on the same native device that draws them.
+        // Passing an old ReShade-wrapped DSV to a native context is invalid.
+        clubgfx::NativeContext native(ctx);ctx=native.value;
         if(!readRoom){auto module=GetModuleHandleW(L"var_cabin.dll");if(module)readRoom=reinterpret_cast<ReadRoom>(GetProcAddress(module,"Fifa16ReadVarRoom"));}
         if(!readRequest){auto module=GetModuleHandleW(L"extra_scenes.dll");if(module)readRequest=reinterpret_cast<ReadRequest>(GetProcAddress(module,"Fifa16ReadVarPresentationRequest"));}
         var_room::Ready room;
         const bool reported=readRoom&&readRoom(&room);now=GetTickCount64();
         const bool eligible=reported&&var_room::eligible(room,room.scene,now);
-        if(eligible)warm(ctx,now);
         var_room::Request next;
         if(readRequest&&readRequest(&next)&&next.size==sizeof(next)&&next.version==1)request=next;
         now=GetTickCount64();
         const unsigned phase=eligible&&now>=request.tick&&now-request.tick<=500?request.phase:0;
+        // No GPU preload/capture while the producer has no enabled VAR cut.
+        if(phase)warm(ctx,now);
         if(phase==1&&activeRequest!=request.id){
             activeRequest=request.id;lights.clearVideo();ready=false;playing=false;nextCapture=0;lightLogged=false;
         }
@@ -139,9 +143,9 @@ public:
         }else publishedRequest.store(0,std::memory_order_release);
         if(!performanceStart)performanceStart=now;++presentFrames;
         if(logger&&now-performanceStart>=5000){
-            char message[180];
-            sprintf_s(message,"VAR_PERF: present_fps=%.1f mode=%u captured=%u gpu_frames=%zu ready=%u",
-                presentFrames*1000./double(now-performanceStart),phase,capturedFrames,lights.videoFrames(),unsigned(ready));
+            char message[256];
+            sprintf_s(message,"VAR_PERF: present_fps=%.1f mode=%u captured=%u gpu_frames=%zu ready=%u ui_passes=%u ui_restores=%u state_hr=0x%08X",
+                presentFrames*1000./double(now-performanceStart),phase,capturedFrames,lights.videoFrames(),unsigned(ready),lights.graphicsPasses(),lights.graphicsRestores(),unsigned(lights.graphicsError()));
             logger(message);performanceStart=now;presentFrames=capturedFrames=0;
         }
         ReleaseSRWLockExclusive(&lock);

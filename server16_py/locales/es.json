@@ -231,6 +231,7 @@
   "storage.queued": "Limpieza solicitada.\n\nCon FIFA abierto, los recursos 3D se limpiar\u00e1n al cerrarlo. La solicitud permanece programada aunque cierres Server16.",
   "storage.done": "Limpieza completada: {size} MB liberados en {count} archivos de cach\u00e9.\n\nSe conservaron los datos de las carreras y los dos \u00faltimos diagn\u00f3sticos.",
   "storage.busy": "{count} archivo(s) siguen en uso o sin acceso. Se reintentar\u00e1 la limpieza; no se contaron como espacio liberado.",
+  "module.var_opening": "Apertura de la sala VAR",
   "module.adboards": "Vallas personalizadas",
   "message.adboards_next_launch": "Vallas: el cambio se aplica al volver a abrir FIFA."
 }

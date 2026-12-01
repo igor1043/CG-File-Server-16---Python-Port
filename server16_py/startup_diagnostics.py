@@ -1,6 +1,7 @@
 """External, read-only startup evidence. Never injects or repairs game files."""
 from __future__ import annotations
 import ctypes
+import configparser
 import hashlib
 import json
 import os
@@ -20,6 +21,36 @@ from .memory_access import MODULEENTRY32W
 def log_paths(root):
     from .session_logs import log_files,managed_roots
     return sorted({p for base in managed_roots(root) for p in log_files(base)})
+
+
+def feature_settings(root):
+    """Record relevant non-secret flags without copying arbitrary settings."""
+    root = Path(root)
+    result = {}
+    for filename, sections in (
+        ('ModCarrerMode/config/extra_scenes.ini', {'var_opening': ('enabled', 'video', 'test_mode', 'chance_percent'), 'var_review': ('enabled',)}),
+        ('ModCarrerMode/mods/cloth_motion/cloth_motion.ini', {'cloth_motion': ('enabled',)}),
+        ('ModCarrerMode/mods/cloth_motion/scope.ini', {'cloth_motion': ('scene_mask', 'replay_only')}),
+    ):
+        doc = configparser.ConfigParser(interpolation=None)
+        try:
+            doc.read_string((root / filename).read_text(encoding='utf-8-sig'))
+            result[filename] = {section: {key: doc.get(section, key) for key in keys if doc.has_option(section, key)} for section, keys in sections.items()}
+        except (OSError, UnicodeError, configparser.Error) as exc:
+            result[filename] = {'unavailable': type(exc).__name__}
+    try:
+        enabled = {line.strip().casefold().replace('\\', '/') for line in (root / 'ModCarrerMode/mods/enabled.txt').read_text(encoding='utf-8-sig').splitlines()}
+        result['modules_listed'] = {name: name.casefold() in enabled for name in ('server16_overlay/cgfs16_overlay.dll', 'extra_scenes/extra_scenes.dll', 'cloth_motion/cloth_motion.dll')}
+    except (OSError, UnicodeError) as exc:
+        result['modules_listed'] = {'unavailable': type(exc).__name__}
+    try:
+        fields = (root / 'ModCarrerMode/mods/cloth_motion/runtime_state.txt').read_text(encoding='ascii').split()
+        if len(fields) == 4 and fields[0] == 'CM1':
+            pid, tick, active = map(int, fields[1:])
+            if pid > 0 and tick >= 0 and active in (0, 1): result['cloth_runtime'] = {'pid': pid, 'tick': tick, 'active': bool(active)}
+    except (OSError, UnicodeError, ValueError):
+        pass
+    return result
 
 
 def log_marker(path):
@@ -206,6 +237,7 @@ class StartupSession:
     def __init__(self, folder, pid, executable, reference, version, markers=None):
         self.folder = Path(folder); self.folder.mkdir(parents=True, exist_ok=False)
         self.pid = pid; self.root = Path(executable).resolve().parent
+        self.feature_settings_start = feature_settings(self.root)
         self.reference = reference; self.version = version
         self.started_wall = time.time()
         self.log_markers = markers if markers is not None else {str(p):log_marker(p) for p in log_paths(self.root)}
@@ -276,6 +308,7 @@ class StartupSession:
         self.state['extra_graphics_dlls'] = extras
 
     def finish(self):
+        self.save('feature_flags.json', {'at_start': self.feature_settings_start, 'at_end': feature_settings(self.root)})
         self.state['page_read_pending'] = self.errors
         self.state['last_page_elapsed_s'] = round(time.monotonic()-self.page_at, 3)
         collected = [];remaining=2*1024*1024;names=set()

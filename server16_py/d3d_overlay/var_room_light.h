@@ -1,6 +1,7 @@
 #pragma once
 #include <d3dcompiler.h>
 #include <DirectXMath.h>
+#include "ui_pipeline_state.h"
 #include "../../common/var_room_api.h"
 
 namespace var_feed {
@@ -115,43 +116,31 @@ float4 PS(Pixel i):SV_TARGET{float3 colour=atlas.Sample(textureSampler,i.uv).rgb
         if(FAILED(dev->CreateRasterizerState(&raster,&rasterState)))return false;
         device=dev;return true;
     }
+    // Own an isolated D3D11.1 state, instead of collecting and releasing the
+    // game's RTV/DSV pointers through third-party context wrappers.
+    clubgfx::UiPipelineState graphics;
     struct State {
-        ID3D11DeviceContext* c;
-        ComPtr<ID3D11VertexShader> vs;ComPtr<ID3D11PixelShader> ps;ComPtr<ID3D11GeometryShader> gs;
-        ComPtr<ID3D11HullShader> hs;ComPtr<ID3D11DomainShader> ds;
-        ComPtr<ID3D11InputLayout> input;ComPtr<ID3D11Buffer> vb,ib,vcb,pcb;
-        ComPtr<ID3D11DepthStencilState> depth;ComPtr<ID3D11RasterizerState> raster;ComPtr<ID3D11BlendState> blend;
-        D3D11_PRIMITIVE_TOPOLOGY topology{};DXGI_FORMAT format{};
-        UINT row=0,offset=0,indexOffset=0,reference=0,mask=0,viewCount=16;
-        float factor[4]{};D3D11_VIEWPORT views[16]{};
-        ID3D11RenderTargetView* targets[8]{};ID3D11DepthStencilView* dsv=nullptr;
-        ID3D11ShaderResourceView* resources[3]{};ID3D11SamplerState* samplers[2]{};
-        explicit State(ID3D11DeviceContext* context):c(context){
-            c->VSGetShader(&vs,nullptr,nullptr);c->PSGetShader(&ps,nullptr,nullptr);c->GSGetShader(&gs,nullptr,nullptr);
-            c->HSGetShader(&hs,nullptr,nullptr);c->DSGetShader(&ds,nullptr,nullptr);c->IAGetInputLayout(&input);
-            c->IAGetVertexBuffers(0,1,&vb,&row,&offset);c->IAGetIndexBuffer(&ib,&format,&indexOffset);c->IAGetPrimitiveTopology(&topology);
-            c->VSGetConstantBuffers(0,1,&vcb);c->PSGetConstantBuffers(0,1,&pcb);c->PSGetShaderResources(0,3,resources);c->PSGetSamplers(0,2,samplers);
-            c->OMGetRenderTargets(8,targets,&dsv);c->OMGetDepthStencilState(&depth,&reference);c->OMGetBlendState(&blend,factor,&mask);
-            c->RSGetState(&raster);c->RSGetViewports(&viewCount,views);
+        clubgfx::UiPipelineState& pipeline;
+        bool active=false,previousDraw=false;
+        State(clubgfx::UiPipelineState& value,ID3D11DeviceContext* context):pipeline(value){
+            previousDraw=lightingDraw;active=pipeline.enter(context);
+            if(active)lightingDraw=true;
         }
-        ~State(){
-            c->VSSetShader(vs.Get(),nullptr,0);c->PSSetShader(ps.Get(),nullptr,0);c->GSSetShader(gs.Get(),nullptr,0);
-            c->HSSetShader(hs.Get(),nullptr,0);c->DSSetShader(ds.Get(),nullptr,0);c->IASetInputLayout(input.Get());
-            auto* v=vb.Get();c->IASetVertexBuffers(0,1,&v,&row,&offset);c->IASetIndexBuffer(ib.Get(),format,indexOffset);c->IASetPrimitiveTopology(topology);
-            auto* vbuffer=vcb.Get();auto* pbuffer=pcb.Get();c->VSSetConstantBuffers(0,1,&vbuffer);c->PSSetConstantBuffers(0,1,&pbuffer);
-            ID3D11ShaderResourceView* empty[3]{};c->PSSetShaderResources(0,3,empty);c->OMSetRenderTargets(8,targets,dsv);
-            c->PSSetShaderResources(0,3,resources);c->PSSetSamplers(0,2,samplers);c->OMSetDepthStencilState(depth.Get(),reference);
-            c->OMSetBlendState(blend.Get(),factor,mask);c->RSSetState(raster.Get());c->RSSetViewports(viewCount,views);
-            for(auto* p:targets)if(p)p->Release();if(dsv)dsv->Release();
-            for(auto* p:resources)if(p)p->Release();for(auto* p:samplers)if(p)p->Release();
-        }
+        State(const State&)=delete;
+        State& operator=(const State&)=delete;
+        ID3D11DeviceContext* context()const{return pipeline.context;}
+        ~State(){if(active){pipeline.leave();lightingDraw=previousDraw;}}
     };
 public:
     static constexpr unsigned videoIntervalMs=50,minimumVideoFrames=8;
+    unsigned graphicsPasses()const{return graphics.enters;}
+    unsigned graphicsRestores()const{return graphics.restores;}
+    HRESULT graphicsError()const{return graphics.error;}
     void clearVideo(){video.clear();videoSourceView.Reset();videoSource.Reset();videoStart=0;}
     size_t videoFrames()const{return video.size();}
     void beginVideo(uint64_t now){videoStart=now;}
     bool captureVideo(ID3D11DeviceContext* ctx,IDXGISwapChain* chain){
+        if(!ctx||ctx->GetType()!=D3D11_DEVICE_CONTEXT_IMMEDIATE)return false;
         ComPtr<ID3D11Device> dev;ctx->GetDevice(&dev);if(!initialize(dev.Get()))return false;
         ComPtr<ID3D11Texture2D> back;if(FAILED(chain->GetBuffer(0,IID_PPV_ARGS(&back))))return false;
         D3D11_TEXTURE2D_DESC desc{};back->GetDesc(&desc);
@@ -185,7 +174,10 @@ public:
                FAILED(dev->CreateShaderResourceView(frame.image.Get(),&srv,&frame.view)))return false;
         }
         {
-            State saved(ctx);lightingDraw=true;
+            State saved(graphics,ctx);if(!saved.active)return false;
+            // Old ReShade contexts cache their OM bindings. Use the native
+            // D3D11.1 context for our isolated pass, leaving that cache intact.
+            ctx=saved.context();
             auto* target=frame.target.Get();ctx->OMSetRenderTargets(1,&target,nullptr);ctx->OMSetDepthStencilState(nullptr,0);
             ctx->OMSetBlendState(blendState.Get(),nullptr,UINT32_MAX);ctx->RSSetState(rasterState.Get());
             D3D11_VIEWPORT viewport{0,0,1280,720,0,1};ctx->RSSetViewports(1,&viewport);
@@ -193,7 +185,7 @@ public:
             ctx->VSSetShader(videoVS.Get(),nullptr,0);ctx->PSSetShader(videoPS.Get(),nullptr,0);
             ctx->GSSetShader(nullptr,nullptr,0);ctx->HSSetShader(nullptr,nullptr,0);ctx->DSSetShader(nullptr,nullptr,0);
             auto* source=videoSourceView.Get();ctx->PSSetShaderResources(2,1,&source);auto* sampler=textureSampler.Get();ctx->PSSetSamplers(0,1,&sampler);
-            ctx->Draw(3,0);ctx->OMSetRenderTargets(0,nullptr,nullptr);ctx->GenerateMips(frame.view.Get());lightingDraw=false;
+            ctx->Draw(3,0);ctx->OMSetRenderTargets(0,nullptr,nullptr);ctx->GenerateMips(frame.view.Get());
         }
         video.push_back(std::move(frame));return true;
     }
@@ -225,6 +217,7 @@ public:
     template<class Rect>
     bool present(ID3D11DeviceContext* ctx,IDXGISwapChain* chain,uint64_t now,ID3D11ShaderResourceView* atlas,const Rect* rects,unsigned rectangles,SeatedIdle* idle=nullptr){
         using namespace DirectX;
+        if(!ctx||ctx->GetType()!=D3D11_DEVICE_CONTEXT_IMMEDIATE)return false;
         if(!vertex||!index||stride!=20||(!ownedGeometry&&(now<captured||now-captured>200))||rectangles>12)return false;
         if(!cameraReader){auto module=GetModuleHandleW(L"extra_scenes.dll");if(module)cameraReader=reinterpret_cast<CameraReader>(GetProcAddress(module,"Fifa16ReadVarCamera"));}
         var_room::View camera;if(!cameraReader||!cameraReader(&camera))return false;
@@ -251,7 +244,8 @@ public:
         D3D11_SHADER_RESOURCE_VIEW_DESC atlasFormat{};atlas->GetDesc(&atlasFormat);
         const bool linearAtlas=atlasFormat.Format==DXGI_FORMAT_BC3_UNORM_SRGB;
         data.settings={srgb?0.f:1.f,float(rectangles),linearAtlas?0.f:1.f,video.size()>=minimumVideoFrames?1.f:0.f};
-        State saved(ctx);lightingDraw=true;
+        State saved(graphics,ctx);if(!saved.active)return false;
+        ctx=saved.context();
         auto* vertices=vertex.Get();ctx->IASetVertexBuffers(0,1,&vertices,&stride,&offset);ctx->IASetIndexBuffer(index.Get(),indexFormat,indexOffset);
         SeatedIdle::Scope seated;if(idle)seated.apply(*idle,ctx,count);
         ctx->IASetPrimitiveTopology(D3D11_PRIMITIVE_TOPOLOGY_TRIANGLELIST);ctx->IASetInputLayout(input.Get());ctx->VSSetShader(vs.Get(),nullptr,0);
@@ -273,7 +267,7 @@ public:
         if(video.size()>=minimumVideoFrames)picture=video[size_t((now>=videoStart?now-videoStart:0)/videoIntervalMs)%video.size()].view.Get();
         ID3D11ShaderResourceView* textures[]={atlas,shadowView.Get(),picture};ctx->PSSetShaderResources(0,3,textures);
         ID3D11SamplerState* samplers[]={textureSampler.Get(),shadowSampler.Get()};ctx->PSSetSamplers(0,2,samplers);ctx->DrawIndexed(count,start,base);
-        lightingDraw=false;return true;
+        return true;
     }
 };
 }

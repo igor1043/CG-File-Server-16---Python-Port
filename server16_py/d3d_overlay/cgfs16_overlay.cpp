@@ -75,9 +75,9 @@ static HANDLE        g_hMap  = NULL;
 static OverlayShared *g_data = NULL;
 
 // ---------------------------------------------------------------------------
-// Log -> %TEMP%\cgfs16_overlay.log
+// Keep the overlay evidence with the game so startup diagnostics collect it.
 // ---------------------------------------------------------------------------
-static char g_logPath[MAX_PATH] = {};
+static wchar_t g_logPath[MAX_PATH] = {};
 static CRITICAL_SECTION g_logCs;
 #ifndef CGFS16_OVERLAY_LOG_FILE
 #define CGFS16_OVERLAY_LOG_FILE "cgfs16_overlay.log"
@@ -85,18 +85,22 @@ static CRITICAL_SECTION g_logCs;
 
 static void InitLog() {
     InitializeCriticalSection(&g_logCs);
-    char tmp[MAX_PATH] = {};
-    GetTempPathA(MAX_PATH, tmp);
-    snprintf(g_logPath, MAX_PATH, "%s%s", tmp,CGFS16_OVERLAY_LOG_FILE);
-    FILE *f = nullptr; fopen_s(&f, g_logPath, "w");
-    if (f) { fprintf(f, "[DLL] log: %s\n", g_logPath); fclose(f); }
+    wchar_t root[MAX_PATH]={},folder[MAX_PATH]={};
+    GetModuleFileNameW(nullptr,root,MAX_PATH);
+    if(auto* leaf=wcsrchr(root,L'\\'))*leaf=0;
+    swprintf_s(folder,L"%ls\\runtime",root);CreateDirectoryW(folder,nullptr);
+    swprintf_s(g_logPath,L"%ls\\%hs",folder,CGFS16_OVERLAY_LOG_FILE);
+    FILE *f=nullptr;_wfopen_s(&f,g_logPath,L"w");
+    if(!f){GetTempPathW(MAX_PATH,folder);swprintf_s(g_logPath,L"%ls%hs",folder,CGFS16_OVERLAY_LOG_FILE);_wfopen_s(&f,g_logPath,L"w");}
+    if(f){fprintf(f,"[DLL] pid=%lu VAR graphics isolation revision=4\n",GetCurrentProcessId());fclose(f);}
 }
 static void Log(const char *fmt, ...) {
     if (!g_logPath[0]) return;
     EnterCriticalSection(&g_logCs);
-    FILE *f = nullptr; fopen_s(&f, g_logPath, "a");
+    FILE *f = nullptr; _wfopen_s(&f, g_logPath, L"a");
     if (f) {
         va_list a; va_start(a, fmt);
+        fprintf(f,"%llu pid=%lu ",GetTickCount64(),GetCurrentProcessId());
         vfprintf(f, fmt, a); va_end(a);
         fputc('\n', f); fclose(f);
     }
@@ -971,7 +975,10 @@ static void RenderSwapchain(IDXGISwapChain *sc) {
                     if (SUCCEEDED(dev->GetDeviceRemovedReason())) {
                         ultrawide_overlay(true);
                         const bool isolated=g_uiPipeline.enter(ctx);
-                        DrawOverlay11(sc,dev,ctx);
+                        ID3D11Device* drawingDevice=nullptr;
+                        if(isolated)g_uiPipeline.context->GetDevice(&drawingDevice);
+                        DrawOverlay11(sc,drawingDevice?drawingDevice:dev,isolated?static_cast<ID3D11DeviceContext*>(g_uiPipeline.context):ctx);
+                        if(drawingDevice)drawingDevice->Release();
                         if(isolated)g_uiPipeline.leave();
                         ultrawide_overlay(false);
                     }

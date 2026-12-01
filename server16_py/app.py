@@ -607,11 +607,14 @@ class Server16App(tk.Tk):
             "Ultrawide": "module.ultrawide",
             "LowDrivenShot": "module.low_driven_shot",
             "Adboards": "module.adboards",
+            "VarOpening": "module.var_opening",
         }
         for name, check in self.module_checks.items():
             label=self.tr(module_map.get(name,name))
             if name=='Adboards' and label=='module.adboards':
                 label={'pt':'Adboards personalizados','en':'Custom adboards','es':'Vallas personalizadas'}.get(self.localization.language,'Custom adboards')
+            if name=='VarOpening' and label=='module.var_opening':
+                label={'pt':'Abertura da sala do VAR','en':'VAR room opening','es':'Apertura de la sala VAR'}.get(self.localization.language,'VAR room opening')
             check.configure(text=label)
         if hasattr(self,"cloth_physics_note"):
             self.cloth_physics_note.configure(text=self.tr("module.cloth_physics_note"))
@@ -1887,6 +1890,7 @@ class Server16App(tk.Tk):
             "ClothPhysics",
             "LowDrivenShot",
             "Adboards",
+            "VarOpening",
         ]
         for idx, name in enumerate(module_names):
             initial = self._discord_rpc_enabled if name == "DiscordRPC" else False
@@ -2851,6 +2855,7 @@ class Server16App(tk.Tk):
         return paths[0]
 
     def _load_module_states(self) -> None:
+        from .native_feature_switch import VarOpeningSwitch
         self._refresh_career_idle_background()
         module_names = ["Stadium", "TvLogo", "ScoreBoard", "Movies", "Autorun", "StadiumNet", "Chants", "StadiumName", "AwayChants", "AwayClubSong", "TeamEntrance", "Adboards"]
         ensure_audio_module_defaults(self.settings_ini)
@@ -2872,6 +2877,7 @@ class Server16App(tk.Tk):
         except (OSError, ValueError) as exc:
             self.log("Ultrawide background could not be selected", exc)
         self.module_states["LowDrivenShot"] = LowDrivenShotSwitch(self.exedir).enabled()
+        self.module_states["VarOpening"] = VarOpeningSwitch(self.exedir).enabled()
         loaded = ", ".join(
             f"{name}={'1' if enabled else '0'}"
             for name, enabled in self.module_states.items()
@@ -2889,6 +2895,9 @@ class Server16App(tk.Tk):
             discord_var.set(self._discord_rpc_enabled)
 
     def module_enabled(self, name: str) -> bool:
+        if name == "VarOpening":
+            from .native_feature_switch import VarOpeningSwitch
+            return VarOpeningSwitch(self.exedir).enabled()
         if name in ("Ultrawide", "LowDrivenShot"):
             return (UltrawideSwitch if name=="Ultrawide" else LowDrivenShotSwitch)(self.exedir).enabled()
         if name == "ClothPhysics":
@@ -3754,6 +3763,19 @@ class Server16App(tk.Tk):
     def _on_module_toggle(self, name: str, var: tk.BooleanVar) -> None:
         """Called when user clicks a module toggle. Saves state to settings.ini."""
         enabled = var.get()
+        if name == "VarOpening":
+            from .native_feature_switch import VarOpeningSwitch
+            switch = VarOpeningSwitch(self.exedir)
+            try:
+                switch.set_enabled(enabled)
+            except (OSError, ValueError, UnicodeError) as exc:
+                var.set(switch.enabled())
+                self.log("VAR opening switch failed", exc)
+                messagebox.showerror(self.tr("module.var_opening"), str(exc), parent=self)
+                return
+            self.module_states[name] = enabled
+            self.log(f"VAR opening {'enabled' if enabled else 'disabled'}; reviews and other scenes preserved")
+            return
         if name in ("Ultrawide", "LowDrivenShot"):
             switch=(UltrawideSwitch if name=="Ultrawide" else LowDrivenShotSwitch)(self.exedir)
             previous = switch.enabled()

@@ -26,11 +26,31 @@ int wmain(int argc,wchar_t** argv){
     assert(SUCCEEDED(D3D11CreateDeviceAndSwapChain(nullptr,D3D_DRIVER_TYPE_WARP,nullptr,0,nullptr,0,D3D11_SDK_VERSION,&sd,&chain,&dev,nullptr,&ctx)));
     ComPtr<ID3D11Texture2D> back;assert(SUCCEEDED(chain->GetBuffer(0,IID_PPV_ARGS(&back))));
     ComPtr<ID3D11RenderTargetView> rtv;assert(SUCCEEDED(dev->CreateRenderTargetView(back.Get(),nullptr,&rtv)));
+    D3D11_TEXTURE2D_DESC depthDesc{};depthDesc.Width=1280;depthDesc.Height=720;depthDesc.ArraySize=depthDesc.MipLevels=depthDesc.SampleDesc.Count=1;
+    depthDesc.Format=DXGI_FORMAT_D32_FLOAT;depthDesc.BindFlags=D3D11_BIND_DEPTH_STENCIL;
+    ComPtr<ID3D11Texture2D> nativeDepth;ComPtr<ID3D11DepthStencilView> nativeDSV;
+    assert(SUCCEEDED(dev->CreateTexture2D(&depthDesc,nullptr,&nativeDepth)));
+    assert(SUCCEEDED(dev->CreateDepthStencilView(nativeDepth.Get(),nullptr,&nativeDSV)));
+    ctx->OMSetRenderTargets(1,rtv.GetAddressOf(),nativeDSV.Get());
+    ComPtr<ID3D11DeviceContext1> context1;assert(SUCCEEDED(ctx.As(&context1)));
+    D3D11_BUFFER_DESC constantsDesc{};constantsDesc.ByteWidth=4096;constantsDesc.BindFlags=D3D11_BIND_CONSTANT_BUFFER;
+    ComPtr<ID3D11Buffer> nativeConstants;assert(SUCCEEDED(dev->CreateBuffer(&constantsDesc,nullptr,&nativeConstants)));
+    UINT firstConstant=16,constantCount=32;
+    context1->PSSetConstantBuffers1(0,1,nativeConstants.GetAddressOf(),&firstConstant,&constantCount);
     D3D11_TEXTURE2D_DESC td{};back->GetDesc(&td);td.Usage=D3D11_USAGE_STAGING;td.BindFlags=0;td.CPUAccessFlags=D3D11_CPU_ACCESS_READ;
     ComPtr<ID3D11Texture2D> staging;assert(SUCCEEDED(dev->CreateTexture2D(&td,nullptr,&staging)));
     const float green[]={.08f,.65f,.10f,1},red[]={.75f,.08f,.06f,1},blue[]={.04f,.07f,.85f,1};
     Replay feed;feed.init(argv[1],logline);
-    auto present=[&](){feed.present(ctx.Get(),chain.Get(),GetTickCount64());};
+    auto present=[&](){
+        feed.present(ctx.Get(),chain.Get(),GetTickCount64());
+        ComPtr<ID3D11RenderTargetView> restored;ComPtr<ID3D11DepthStencilView> depth;
+        ctx->OMGetRenderTargets(1,&restored,&depth);
+        assert(restored.Get()==rtv.Get()&&depth.Get()==nativeDSV.Get());
+        ComPtr<ID3D11Buffer> constants;UINT first=0,count=0;
+        context1->PSGetConstantBuffers1(0,1,&constants,&first,&count);
+        assert(constants.Get()==nativeConstants.Get()&&first==firstConstant&&count==constantCount);
+        assert(!lightingDraw);
+    };
     auto pixels=[&](){
         ctx->CopyResource(staging.Get(),back.Get());D3D11_MAPPED_SUBRESOURCE map{};
         assert(SUCCEEDED(ctx->Map(staging.Get(),0,D3D11_MAP_READ,0,&map)));
@@ -44,7 +64,9 @@ int wmain(int argc,wchar_t** argv){
         assert(p[0]>p[1]*2||p[1]>p[0]*2);
         return p[0]>p[1]?1u:2u;
     };
-    ctx->ClearRenderTargetView(rtv.Get(),green);request(1,1,var_room::Video);present();assert(!feed.presentationReady(1));
+    eligibility(var_room::Eligible|var_room::Bound);request(0,0,0);present();assert(!feed.presentationReady(1));
+    puts("PASS disabled/idle VAR: no cut or video prepared");
+    eligibility(0);ctx->ClearRenderTargetView(rtv.Get(),green);request(1,1,var_room::Video);present();assert(!feed.presentationReady(1));
     eligibility(var_room::Eligible|var_room::Bound);present();assert(!feed.presentationReady(1));
     for(unsigned i=1;i<RoomLight::minimumVideoFrames;++i){Sleep(75);present();}
     assert(feed.presentationReady(1)&&!feed.presentationReady(99));
@@ -86,5 +108,11 @@ int wmain(int argc,wchar_t** argv){
     eligibility(var_room::Eligible|var_room::Bound);request(1,4,0);present();assert(feed.presentationReady(4));
     request(0,0,0);present();assert(!feed.presentationReady(4));
     puts("PASS competition gating, request isolation and video-disabled fallback");
+    ComPtr<ID3D11DeviceContext> deferred;assert(SUCCEEDED(dev->CreateDeferredContext(0,&deferred)));
+    RoomLight unsupported;assert(!unsupported.captureVideo(deferred.Get(),chain.Get()));
+    assert(!lightingDraw);
+    ctx->ClearState();rtv.Reset();back.Reset();
+    assert(SUCCEEDED(chain->ResizeBuffers(1,1280,720,DXGI_FORMAT_R8G8B8A8_UNORM,0)));
+    puts("PASS native colour/depth/packed constants restored after every capture and room frame; unsupported context skipped and no swap-chain reference retained");
     DestroyWindow(window);
 }

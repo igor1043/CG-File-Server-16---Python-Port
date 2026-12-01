@@ -12,8 +12,29 @@ from types import SimpleNamespace
 import zipfile
 
 from server16_py.startup_diagnostics import (StartupSession, StartupDiagnostics, audit_files,
-                                           file_evidence, version_info, log_marker, session_log, crash_summary)
+                                           file_evidence, version_info, log_marker, session_log, crash_summary, feature_settings)
 
+
+class FeatureSettingsTests(unittest.TestCase):
+    def test_flags_and_native_mode_are_collected_without_secrets(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root=Path(directory)
+            config=root/'ModCarrerMode/config/extra_scenes.ini';config.parent.mkdir(parents=True)
+            config.write_text('[var_opening]\nenabled=0\nvideo=1\nsecret=never copy\n[var_review]\nenabled=1\n')
+            cloth=root/'ModCarrerMode/mods/cloth_motion';cloth.mkdir(parents=True)
+            (cloth/'cloth_motion.ini').write_text('[cloth_motion]\nenabled=0\nsecret=never copy\n')
+            (cloth/'runtime_state.txt').write_text('CM1 123 5000 0')
+            (cloth.parent/'enabled.txt').write_text('server16_overlay/cgfs16_overlay.dll\nextra_scenes/extra_scenes.dll\n')
+            result=feature_settings(root)
+            self.assertEqual(result['ModCarrerMode/config/extra_scenes.ini']['var_opening']['enabled'],'0')
+            self.assertFalse(result['modules_listed']['cloth_motion/cloth_motion.dll'])
+            self.assertFalse(result['cloth_runtime']['active'])
+            self.assertNotIn('secret',json.dumps(result))
+            session=StartupSession(root/'report',123,root/'fifa16.exe',{'files':[]},'test')
+            session.finish()
+            with zipfile.ZipFile(root/'report.zip') as bundle:
+                self.assertIn('feature_flags.json',bundle.namelist())
+                self.assertNotIn(b'never copy',bundle.read('feature_flags.json'))
 
 class StartupDiagnosticsTests(unittest.TestCase):
     def test_exact_hash_missing_divergent_and_traversal(self):
