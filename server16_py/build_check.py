@@ -7,7 +7,7 @@ import sys
 
 
 def run(output):
-    from . import __version__
+    from . import __version__, EDITION_ID, NARRATION_PICKER_AVAILABLE
     root=Path(getattr(sys,'_MEIPASS',Path(__file__).resolve().parents[1]))
     modules=('sqlite3','numpy','PIL.Image','psutil','server16_py.app','server16_py.club_environment',
              'server16_py.career_context','server16_py.career_options','server16_py.career_retirement_runtime','server16_py.frontend_stadium','server16_py.gamepad_panel',
@@ -16,6 +16,9 @@ def run(output):
              'server16_py.substitution_audio_settings','server16_py.session_logs','server16_py.cache_maintenance','server16_py.session_storage',
              'server16_py.scoreboard_options','server16_py.scoreboard_options_ui')
     result={'version':__version__,'frozen':bool(getattr(sys,'frozen',False)),'modules':{},'binaries':{},'ok':True}
+    result['edition'] = EDITION_ID
+    result['narration_picker'] = NARRATION_PICKER_AVAILABLE
+    result['custom_adboard_module'] = importlib.util.find_spec('server16_py.adboards_runtime') is not None
     for name in modules:
         try:importlib.import_module(name);result['modules'][name]='ok'
         except Exception as e:result['modules'][name]=str(e);result['ok']=False

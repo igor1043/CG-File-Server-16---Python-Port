@@ -20,7 +20,7 @@ class ShutdownTests(unittest.TestCase):
         namespace=dict(sys=sys,cleanup_step=cleanup_step,bounded_cleanup=bounded_cleanup,restore_stadium_names=Mock(),finish_frozen_process=Mock(),close_owned_readers=Mock())
         exec(compile(ast.fix_missing_locations(ast.Module(body=methods,type_ignores=[])),str(path),'exec'),namespace)
         cls=type('App',(),{name:namespace[name] for name in ('on_close','_retry_close')})
-        app=cls();app._closing=False;app.log=Mock();app._stadium_selector=SimpleNamespace(shutdown=Mock(side_effect=RuntimeError('mapped view')))
+        app=cls();app._closing=False;app._log_lock=threading.Lock();app.log=Mock();app._stadium_selector=SimpleNamespace(shutdown=Mock(side_effect=RuntimeError('mapped view')))
         app.tk=SimpleNamespace(call=Mock(return_value=['timer1','timer2']));app.after_cancel=Mock();app.after=Mock()
         app._dismiss_launch_splash=Mock();app._show_closing_splash=Mock(return_value=None);app._hide_crowd_volume_popup=Mock()
         app._chants_stop=threading.Event();app._reset_team_entrance=Mock();app._reset_chants_state=Mock();app.discord_rpc=SimpleNamespace(disconnect=Mock())
@@ -37,6 +37,17 @@ class ShutdownTests(unittest.TestCase):
         app=self.app();app._bh_regen_running=True;app.on_close()
         self.assertFalse(app._closing);app.memory.close.assert_not_called();app.after.assert_called_once()
         app._bh_regen_running=False;app._retry_close();self.assertTrue(app._shutdown_complete)
+
+    def test_diagnostic_zip_finishes_before_logs_are_cleared_or_process_exits(self):
+        app=self.app()
+        app._startup_diagnostics=SimpleNamespace(begin_close=Mock(),finalizing=Mock(return_value=True),close=Mock())
+        app._session_logs=SimpleNamespace(close=Mock(),thread=SimpleNamespace(is_alive=lambda:False))
+        app.on_close()
+        self.assertFalse(app._closing);app.memory.close.assert_not_called()
+        app._session_logs.close.assert_not_called();app.quit.assert_not_called()
+        app._startup_diagnostics.finalizing.return_value=False
+        app._retry_close()
+        self.assertTrue(app._shutdown_complete);app._session_logs.close.assert_called_once()
 
     def test_scoreboard_write_finishes_before_shutdown(self):
         app=self.app();app.scoreboard_options=SimpleNamespace(busy=True,close=Mock());app.on_close()

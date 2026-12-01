@@ -129,9 +129,17 @@ class Server16App(tk.Tk):
         self.resource_dir = self._resolve_resource_dir()
         self.icon_path = self._resolve_icon_path()
         self._window_icon_image = None
-        self.log_path = self.base_dir / "runtime" / "server16.log"
+        from .edition_runtime import ControllerLease, InstanceAlreadyRunning, preferences
+        from . import EDITION_ID
+        try:
+            self._controller_lease = ControllerLease(self.base_dir)
+        except InstanceAlreadyRunning as exc:
+            messagebox.showwarning("Server16", str(exc), parent=self)
+            self.destroy()
+            raise SystemExit(0)
+        self.log_path = self.base_dir / "runtime" / ("server16-" + EDITION_ID + ".log")
         self.log_path.parent.mkdir(parents=True, exist_ok=True)
-        self.settings = SettingsStore(self.base_dir / "runtime" / "settings.json")
+        self.settings = SettingsStore(preferences(self.base_dir))
         self.show_stadium_loading_var = tk.BooleanVar(value=self.settings.show_stadium_loading_notification)
         self.keep_open_var = tk.BooleanVar(value=self.settings.keep_open_on_game_close)
         self.random_stadium_selection_var = tk.BooleanVar(value=self.settings.random_stadium_selection)
@@ -500,7 +508,7 @@ class Server16App(tk.Tk):
     def _apply_main_localization(self) -> None:
         window = self._window()
         try:
-            window.title(self.tr("app.title"))
+            window.title(self.tr("app.title") + " · FIFA Friends V12")
         except Exception:
             pass
         if self.start_overlay_button is not None:
@@ -606,13 +614,10 @@ class Server16App(tk.Tk):
             "ClothPhysics": "module.cloth_physics",
             "Ultrawide": "module.ultrawide",
             "LowDrivenShot": "module.low_driven_shot",
-            "Adboards": "module.adboards",
             "VarOpening": "module.var_opening",
         }
         for name, check in self.module_checks.items():
             label=self.tr(module_map.get(name,name))
-            if name=='Adboards' and label=='module.adboards':
-                label={'pt':'Adboards personalizados','en':'Custom adboards','es':'Vallas personalizadas'}.get(self.localization.language,'Custom adboards')
             if name=='VarOpening' and label=='module.var_opening':
                 label={'pt':'Abertura da sala do VAR','en':'VAR room opening','es':'Apertura de la sala VAR'}.get(self.localization.language,'VAR room opening')
             check.configure(text=label)
@@ -979,7 +984,7 @@ class Server16App(tk.Tk):
 
     def _build_ui(self) -> None:
         root = tk.Toplevel(self)
-        root.title(self.tr("app.title"))
+        root.title(self.tr("app.title") + " · FIFA Friends V12")
         root.geometry("1024x680")
         root.minsize(980, 640)
         root.protocol("WM_DELETE_WINDOW", self.on_close)
@@ -1889,7 +1894,6 @@ class Server16App(tk.Tk):
             "DiscordRPC",
             "ClothPhysics",
             "LowDrivenShot",
-            "Adboards",
             "VarOpening",
         ]
         for idx, name in enumerate(module_names):
@@ -2857,7 +2861,7 @@ class Server16App(tk.Tk):
     def _load_module_states(self) -> None:
         from .native_feature_switch import VarOpeningSwitch
         self._refresh_career_idle_background()
-        module_names = ["Stadium", "TvLogo", "ScoreBoard", "Movies", "Autorun", "StadiumNet", "Chants", "StadiumName", "AwayChants", "AwayClubSong", "TeamEntrance", "Adboards"]
+        module_names = ["Stadium", "TvLogo", "ScoreBoard", "Movies", "Autorun", "StadiumNet", "Chants", "StadiumName", "AwayChants", "AwayClubSong", "TeamEntrance"]
         ensure_audio_module_defaults(self.settings_ini)
         self.module_states = {name: module_setting_enabled(self.settings_ini, name) for name in module_names}
         previous_rpc_state = self._discord_rpc_enabled
@@ -2906,6 +2910,8 @@ class Server16App(tk.Tk):
             return self._discord_rpc_enabled
         if not hasattr(self, "settings_ini") or self.settings_ini is None:
             return self.module_states.get(name, False)
+        if name not in self.module_states:
+            return False
         enabled = module_setting_enabled(self.settings_ini, name)
         self.module_states[name] = enabled
         return enabled
@@ -3255,16 +3261,22 @@ class Server16App(tk.Tk):
             self.after(100,self.launch_fifa)
             return
         try:
+            from .edition_runtime import activate as activate_edition
+            activate_edition(self.exedir)
             from .loose_ui import activate, TARGETS
             from .ultrawide_background import NATIVE, NOTFOUND, PRESSSTART
             targets = TARGETS | {path.as_posix().casefold() for path in (NATIVE, NOTFOUND, PRESSSTART)}
             self.log('Career/panorama loose UI activation', activate(self.exedir, targets=targets))
-            from .adboards_runtime import prepare_server_adboards
-            prepare_server_adboards(self)
             UltrawideSwitch(self.exedir).sync_background()
         except Exception as exc:
             self.log('Career/panorama UI activation unavailable', exc)
             messagebox.showerror(self.tr('message.fifa16'), str(exc))
+            return
+        try:
+            self.apply_scoreboard_runtime()
+        except Exception as exc:
+            self.log("Pre-launch scoreboard preparation failed", exc)
+            messagebox.showerror(self.tr("message.fifa16"), str(exc))
             return
         self.competition_icons.prepare(self.exedir, force=True)
         diagnostics = getattr(self, '_startup_diagnostics', None)
@@ -3807,11 +3819,6 @@ class Server16App(tk.Tk):
         self.settings_ini.write(name, "1" if enabled else "0", "Modules")
         self.settings_ini.save()
         self.module_states[name] = enabled
-        if name=='Adboards':
-            message=self.tr('message.adboards_next_launch')
-            if message=='message.adboards_next_launch':
-                message={'pt':'Adboards: alteração aplicada na próxima abertura do FIFA.','en':'Adboards: change applies the next time FIFA opens.','es':'Vallas: el cambio se aplica al volver a abrir FIFA.'}.get(self.localization.language,'Adboards: change applies the next time FIFA opens.')
-            self._set_process_status(message,self.accent)
         if name == "TeamEntrance" and not enabled:
             self.entrance_runtime.reset()
         self.log(f"Module '{name}' {'enabled' if enabled else 'disabled'} by user")
@@ -3839,6 +3846,14 @@ class Server16App(tk.Tk):
                 if cleanup and cleanup.pulse() and self._should_auto_apply_runtime(self.lastpagename):
                     self._last_runtime_signature=None
                     self.refresh_live_context(self.lastpagename)
+            elif running:
+                # Module discovery/access can fail while the same FIFA is
+                # still alive. Never close the Server or restore assets here.
+                self._set_process_status(self.status_text("reading_page"), self.gold)
+                now = time.monotonic()
+                if now - getattr(self, '_attachment_pending_log_at', 0) >= 10:
+                    self._attachment_pending_log_at = now
+                    self.log("FIFA process still running; attachment pending; session and assets preserved")
             else:
                 self._sync_page_banner("Process not running")
                 self._set_process_status(self.status_text("waiting_fifa"), self.accent)
@@ -3846,9 +3861,13 @@ class Server16App(tk.Tk):
                     self._match_audio_ended = True
                     self._reset_team_entrance()
                     self._reset_chants_state()
-                    if self.settings.keep_open_on_game_close:
-                        self.log("Game process ended; keeping server open")
-                        self._restore_native_runtime_assets()
+                    exit_code = self.memory.exit_code()
+                    crashed = bool(diagnostics and diagnostics.game_exit_seen(exit_code))
+                    if self.settings.keep_open_on_game_close or exit_code != 0 or crashed:
+                        detail = 'unavailable' if exit_code is None else f'0x{exit_code:08x}'
+                        self.log(f"Game process ended ({detail}); keeping server open; abnormal/unknown exits preserve diagnostics")
+                        if exit_code is not None:
+                            self._restore_native_runtime_assets()
                         self.memory.close()
                         self._attached_once = False
                         self._clear_live_context()
@@ -4408,6 +4427,9 @@ class Server16App(tk.Tk):
                 self.log(f"Pointer trace {name} failed", exc, exc_info=sys.exc_info())
 
     def apply_all_runtime(self) -> bool:
+        cleanup = getattr(self, '_native_asset_cleanup', None)
+        if cleanup is not None and cleanup.pending:
+            return False
         self.log(f"Applying runtime HID={self.HID} AID={self.AID} TOUR={self.TOURNAME} ROUND={self.TOURROUNDID} STAD={self.STADID}")
         self._set_progress(5, "Applying runtime")
         self.entrance_props_runtime.prepare_match()
@@ -4424,6 +4446,13 @@ class Server16App(tk.Tk):
         for name, apply in steps:
             try:
                 apply()
+                # The stadium step may just have queued native restoration.
+                # Do not mark this fixture applied or publish a scoreboard
+                # that the outstanding background transaction would overwrite.
+                cleanup = getattr(self, '_native_asset_cleanup', None)
+                if cleanup is not None and cleanup.pending:
+                    self._set_progress(5, 'Aguardando restauração antes de aplicar o placar')
+                    return False
             except Exception as exc:
                 failures.append(name)
                 self.log(f'Match asset module failed ({name}); remaining modules will continue', exc)
@@ -4611,6 +4640,15 @@ class Server16App(tk.Tk):
                 self.log("Shutdown: waiting for the current file operation")
                 self.after(100, self._retry_close)
             return
+        diagnostics = getattr(self, '_startup_diagnostics', None)
+        if diagnostics is not None:
+            diagnostics.begin_close()
+            if diagnostics.finalizing():
+                if not getattr(self, '_close_pending', False):
+                    self._close_pending = True
+                    self.log("Shutdown: finishing the diagnostic ZIP before clearing logs")
+                    self.after(100, self._retry_close)
+                return
         self._closing = True
         def step(label, action):
             return cleanup_step(label, action, self.log)

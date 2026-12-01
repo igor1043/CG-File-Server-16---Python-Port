@@ -127,7 +127,7 @@ def crash_summary(path):
     return result
 
 
-def file_evidence(path, with_hash=True):
+def file_evidence(path, with_hash=True, stopped=lambda: False):
     path = Path(path)
     try:
         stat = path.stat()
@@ -145,6 +145,9 @@ def file_evidence(path, with_hash=True):
                 stream.seek(0)
                 digest = hashlib.sha256()
                 for chunk in iter(lambda: stream.read(1048576), b''):
+                    if stopped():
+                        result['hash_cancelled'] = True
+                        return result
                     digest.update(chunk)
                 result['sha256'] = digest.hexdigest()
         return result
@@ -166,7 +169,9 @@ def audit_files(root, reference, stopped=lambda: False):
             results.append({'path': relative, 'status': 'invalid_reference'})
             continue
         target = root / relative
-        actual = file_evidence(target)
+        actual = file_evidence(target, stopped=stopped)
+        if actual.get('hash_cancelled'):
+            break
         if 'error' in actual:
             status = 'missing' if actual['error'] == 'FileNotFoundError' else 'unreadable'
         else:
@@ -241,7 +246,7 @@ class StartupSession:
         self.reference = reference; self.version = version
         self.started_wall = time.time()
         self.log_markers = markers if markers is not None else {str(p):log_marker(p) for p in log_paths(self.root)}
-        self.stopped = threading.Event(); self.lock = threading.RLock()
+        self.stopped = threading.Event(); self.wakeup = threading.Event(); self.lock = threading.RLock()
         self.started = time.monotonic(); self.page = ''; self.errors = 0
         self.page_at = self.started
         self.events = 0; self.event_bytes=0; self.state = {'pid': pid, 'server_version': version,
@@ -293,9 +298,9 @@ class StartupSession:
                 continue
             path = Path(item['path'])
             local = path.is_relative_to(self.root)
-            item.update(file_evidence(path, with_hash=local), **version_info(path))
+            item.update(file_evidence(path, with_hash=local, stopped=self.stopped.is_set), **version_info(path))
             expected = self.reference.get('loaded_dlls', {}).get(item['name'].lower())
-            if expected:
+            if expected and not item.get('hash_cancelled'):
                 actual = item.get('sha256') or file_evidence(path).get('sha256')
                 item['expected_sha256'] = expected
                 item['reference_status'] = 'match' if actual == expected else 'different_or_unreadable'
@@ -386,7 +391,7 @@ class StartupSession:
         try:
             self.event('session_start', executable=str(self.root), server_version=self.version,
                        windows=platform.platform(), architecture=platform.machine(), reference_release=self.reference.get('release'))
-            self.state['server_executable'] = {'path': sys.executable, **file_evidence(sys.executable)}
+            self.state['server_executable'] = {'path': sys.executable, **file_evidence(sys.executable, stopped=self.stopped.is_set)}
             self.save('summary.json', self.state)
             known = {}
             try:
@@ -424,7 +429,8 @@ class StartupSession:
                 except psutil.Error:
                     pass
                 self.save('summary.json', self.state)
-                self.stopped.wait(2 if time.monotonic()-self.started < 180 else 15)
+                self.wakeup.wait(2 if time.monotonic()-self.started < 180 else 15)
+                self.wakeup.clear()
             if self.stopped.is_set() and not self.state['status'].startswith('process_exit'):
                 self.state['status'] = 'server_closed_process_exit_not_inferred'
                 self.event('server_closed', last_page=self.page)
@@ -446,6 +452,7 @@ class StartupDiagnostics:
         self.directory.mkdir(parents=True, exist_ok=True)
         self.version = version; self.log = log; self.sessions = {}; self.current = None
         self.pending_markers = None
+        self.closing = False
         try:
             path = Path(resource_dir)/'server16_py/assets/startup_baseline.json'
             self.reference = json.loads(path.read_text(encoding='utf8'))
@@ -477,7 +484,7 @@ class StartupDiagnostics:
 
     def attach(self, pid, executable):
         try:
-            if not pid:
+            if not pid or self.closing:
                 return
             key = (pid, psutil.Process(pid).create_time())
             if key in self.sessions:
@@ -498,9 +505,36 @@ class StartupDiagnostics:
         except Exception:
             pass  # Diagnostics must never interrupt gameplay/polling.
 
-    def close(self):
+    def game_exit_seen(self, exit_code):
+        crashed = False
+        if self.current:
+            # Some FIFA crash handlers terminate with exit code 0. A dump
+            # written by this session still identifies an abnormal exit.
+            for path in self.current.root.glob('*.dmp'):
+                try:
+                    if path.stat().st_mtime < self.current.started_wall:
+                        continue
+                    info = crash_summary(path)
+                    if info.get('pid') == self.current.pid and info.get('exception_code'):
+                        crashed = True
+                        break
+                except OSError:
+                    continue
+            self.current.event('server_detected_game_end', exit_code=exit_code, crash_dump=crashed)
+            self.current.wakeup.set()
+        return crashed
+
+    def begin_close(self):
+        self.closing = True
         for session in self.sessions.values():
             session.stopped.set()
+            session.wakeup.set()
+
+    def finalizing(self):
+        return any(session.thread.is_alive() for session in self.sessions.values())
+
+    def close(self):
+        self.begin_close()
         deadline = time.monotonic()+2
         for session in self.sessions.values():
             session.thread.join(max(0, deadline-time.monotonic()))

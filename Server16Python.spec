@@ -73,12 +73,6 @@ a = Analysis(
     noarchive=False,
     optimize=0,
 )
-# Bundle the database and BIG readers under the names used by the adboard catalog.
-a.pure += [
-    ('server16_py._adboards_fifa_db', str(project_root / 'club_environment/market/fifa_db.py'), 'PYMODULE'),
-    ('server16_py._adboards_fifa_db_crc', str(project_root / 'club_environment/market/fifa_db_crc.py'), 'PYMODULE'),
-    ('server16_py._adboards_containers', str(project_root / 'club_environment/vendor/containers.py'), 'PYMODULE'),
-]
 pyz = PYZ(a.pure)
 
 exe = ServerEXE(

@@ -709,9 +709,6 @@ class StadiumRuntime:
             app._last_stadium_applied_signature = app._stadium_task_signature
             app._update_audio_overview()
             app.log(f"Applied stadium {stad_name} from [{payload['section_name']}] {payload['section_id']} using injID={payload['injid']}")
-            boards = getattr(app, '_adboards_ready', {}).get(str(app.HID), ())
-            if boards:
-                app.log(f"Placas animadas · {stad_name}, mandante {app.HID}: {', '.join(boards)}")
             options=getattr(app,'scoreboard_options',None)
             if options is not None:
                 try:options.stadium_applied(stad_name,payload['injid'])

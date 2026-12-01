@@ -16,6 +16,22 @@ from server16_py.startup_diagnostics import (StartupSession, StartupDiagnostics,
 
 
 class FeatureSettingsTests(unittest.TestCase):
+    def test_hashing_can_stop_between_chunks_during_shutdown(self):
+        with tempfile.TemporaryDirectory() as directory:
+            path=Path(directory)/'large.big';path.write_bytes(b'x'*(3*1024*1024))
+            stop=Mock(side_effect=[False,True])
+            result=file_evidence(path,stopped=stop)
+            self.assertTrue(result['hash_cancelled']);self.assertNotIn('sha256',result)
+
+    def test_close_signals_background_capture_and_rejects_new_sessions(self):
+        import threading
+        with tempfile.TemporaryDirectory() as directory:
+            root=Path(directory);diagnostics=StartupDiagnostics(root,root,'test',Mock())
+            session=SimpleNamespace(stopped=threading.Event(),wakeup=threading.Event(),thread=SimpleNamespace(is_alive=lambda:True))
+            diagnostics.sessions={1:session};diagnostics.begin_close()
+            self.assertTrue(session.stopped.is_set());self.assertTrue(session.wakeup.is_set())
+            self.assertTrue(diagnostics.finalizing());diagnostics.attach(123,root/'fifa16.exe')
+            self.assertEqual(len(diagnostics.sessions),1)
     def test_flags_and_native_mode_are_collected_without_secrets(self):
         with tempfile.TemporaryDirectory() as directory:
             root=Path(directory)
@@ -188,6 +204,9 @@ class StartupDiagnosticsTests(unittest.TestCase):
             (root/'crash.dmp').write_bytes(data)
             (root/'old.dmp').write_bytes(data);os.utime(root/'old.dmp',(1,1))
             self.assertEqual(crash_summary(root/'crash.dmp')['exception_code'],'0xc0000005')
+            diagnostics=StartupDiagnostics(root,root,'test',Mock())
+            diagnostics.current=session
+            self.assertTrue(diagnostics.game_exit_seen(0))
             session.finish()
             self.assertEqual(len(session.state['crash_dumps']),1)
             self.assertEqual(session.state['crash_dumps'][0]['association'],'matching_pid')

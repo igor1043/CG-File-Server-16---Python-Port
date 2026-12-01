@@ -73,6 +73,8 @@ class Memory:
         self.kernel32.Module32NextW.restype = wintypes.BOOL
         self.kernel32.Module32NextW.argtypes = [wintypes.HANDLE, ctypes.POINTER(MODULEENTRY32W)]
         self.kernel32.CloseHandle.argtypes = [wintypes.HANDLE]
+        self.kernel32.GetExitCodeProcess.restype = wintypes.BOOL
+        self.kernel32.GetExitCodeProcess.argtypes = [wintypes.HANDLE, ctypes.POINTER(wintypes.DWORD)]
         self.process_handle = None
         self.process_name = ""
         self.process_id = 0
@@ -140,6 +142,15 @@ class Memory:
 
     def is_open(self) -> bool:
         return bool(self.process_handle and self.base_module)
+
+    def exit_code(self) -> int | None:
+        """A process exit is different from a failed scene/memory read."""
+        if not self.process_handle:
+            return None
+        code = wintypes.DWORD()
+        if not self.kernel32.GetExitCodeProcess(self.process_handle, ctypes.byref(code)):
+            return None
+        return None if code.value == 259 else code.value  # STILL_ACTIVE
 
     def read_process_memory(self, address: int, size: int) -> bytes:
         if not self.process_handle:

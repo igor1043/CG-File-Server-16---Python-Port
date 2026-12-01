@@ -151,15 +151,11 @@ class AssetRuntime:
                         self._notify_loading("update", "scoreboard", pct, f"{filename} ({done}/{total})")
                     return update
 
-                from .file_tools import prepare_asset_copy
-                prepare_asset_copy(app.exedir / "FSW" / "ScoreBoard", app.Scoredata / "game", log=app.log)
-                copy(app.exedir / "FSW" / "ScoreBoard", app.Scoredata / "game", progress_callback=copy_progress(0, 35))
-                app.log("Scoreboard native baseline copied")
+                from .presentation_assets import publish
                 scoreboard, scoreboard_dir = self._scoreboard_package()
-                self._notify_loading("show", "scoreboard", "Carregando placar", scoreboard or "Padrão", "Aplicando atribuição do placar", 40)
+                self._notify_loading("show", "scoreboard", "Carregando placar", scoreboard or "Padrão", "Preparando conjunto completo do placar", 0)
+                publish(app.exedir, scoreboard_dir, app.log, copy_progress(0, 95))
                 if scoreboard:
-                    prepare_asset_copy(scoreboard_dir, app.Scoredata, log=app.log)
-                    copy(scoreboard_dir, app.Scoredata, progress_callback=copy_progress(40, 100))
                     app._set_display("scoreboard", scoreboard)
                     app.log(f"Applied scoreboard: {scoreboard}")
                 else:
