@@ -28,14 +28,16 @@ def prepare_restore(app):
         src=Path(src)
         if src.is_dir():
             for item in src.rglob('*'):
-                if item.is_file() and item.suffix.lower()!='.png':files[dst/item.relative_to(src)]=item
+                if not item.is_file() or item.suffix.lower()=='.png':continue
+                # A missing or empty shared backup must leave an installed camera available.
+                if dst==Path('data/bcdata/camera') and item.name in ('bcstadiumcams_176.dat','bcstadiumcams_261.dat') and not item.stat().st_size:
+                    continue
+                files[dst/item.relative_to(src)]=item
     for slot in ('176','261'):
         for item in stadium_injection_paths(slot):
             rel=Path('data/sceneassets')/item;source=fsw/'Stadium'/item
             if source.is_file():files[rel]=source
             elif (game/rel).is_file():managed.add(rel)
-        camera=Path('data/bcdata/camera')/f'bcstadiumcams_{slot}.dat'
-        if camera not in files and (game/camera).is_file():managed.add(camera)
     transaction=StadiumAssetTransaction(game,app.log)
     try:
         for relative,source in files.items():

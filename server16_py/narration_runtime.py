@@ -2,9 +2,14 @@
 from __future__ import annotations
 import ctypes, mmap, os, json, subprocess, time, threading, queue
 from pathlib import Path
+import server16_py as features
 from .narration_competitions import choose_profile
 from .narration_paths import narration_root, profile_directories
 MAPPING_NAME='Local\\FIFA16_Narration_v1'
+
+def require_narration():
+    if not features.NARRATION_PICKER_AVAILABLE:
+        raise RuntimeError('Esta edição mantém a narração original do FIFA.')
 
 def load_preferences(path):
     try:return json.loads(Path(path).read_text(encoding='utf8'))
@@ -40,6 +45,7 @@ class NarrationShared(ctypes.Structure):
 
 class NarrationRuntime:
     def __init__(self,app):
+        require_narration()
         self.app=app;self.root=narration_root(getattr(app,'exedir',app.base_dir))
         self.preferences_path=self.root.parent/'FSW/narration_settings.json'
         self.default_narrator=load_preferences(self.preferences_path).get('default_narrator','Tiago Leifert')
@@ -79,6 +85,7 @@ class NarrationRuntime:
         return self._profiles_cache
 
     def tick(self,prematch=False):
+        if not features.NARRATION_PICKER_AVAILABLE:return
         self.shared.heartbeat=ctypes.windll.kernel32.GetTickCount()&0xffffffff
         self.shared.phase=1 if prematch else 2
         pid=self.app._resolve_fifa_pid() if self.app.memory.is_open() else 0
@@ -157,6 +164,7 @@ class NarrationRuntime:
         except (RuntimeError,ValueError) as exc:self.app.log('Automatic narration unavailable: '+str(exc))
 
     def apply(self,name,automatic=False):
+        require_narration()
         if self.pending is not None:raise RuntimeError('Aguarde a aplicação em andamento')
         if self.shared.phase!=1:raise RuntimeError('A troca está disponível somente antes da partida')
         if not self.shared.ready:raise RuntimeError('A DLL de narração ainda não está conectada')
@@ -176,6 +184,7 @@ class NarrationRuntime:
         del self.shared;self.mapping.close()
 
 def narration_runtime(app):
+    require_narration()
     runtime=getattr(app,'_narration_runtime',None)
     if runtime is None:
         runtime=NarrationRuntime(app);app._narration_runtime=runtime

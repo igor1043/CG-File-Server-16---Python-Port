@@ -219,7 +219,7 @@ def plan(root,check=lambda:None,*,journals_only=False,purge=False):
         if p.suffix in GENERATED_EXTENSIONS])
     # Only evict frontend copies with an existing original library package.
     stadiums = []
-    for unit in units(root/'data/sceneassets/server16_frontend', re.compile(r'[0-9a-f]{24}$')):
+    for unit in units(root/'data/sceneassets/server16_frontend', re.compile(r'[0-9a-f]{24}(?:_r[1-7])?$')):
         try:
             folder = unit[2][0].parent
             # ready.json is at the immutable stadium directory's root.
@@ -280,14 +280,22 @@ def busy(root):
     """FIFA anywhere, or an owning visual helper, prevents disk eviction."""
     root = Path(root).absolute()
     try:
-        for process in psutil.process_iter(['pid','name','cmdline','exe']):
-            if process.pid == os.getpid(): continue
+        for process in psutil.process_iter(['name']):
+            if process.pid == os.getpid():
+                continue
             name = (process.info['name'] or '').casefold()
-            if name in ('fifa16.exe','fifa 16.exe'): return True
-            if name not in ('server16python.exe','server16.exe','python.exe','pythonw.exe','python3.exe'): continue
-            args = ' '.join(process.info['cmdline'] or []).casefold()
-            if any(token in args for token in ('--club-environment','--club-browser-worker')):
-                argv=process.info['cmdline'] or []
+            if name in ('fifa16.exe', 'fifa 16.exe'):
+                return True
+            if name not in ('server16python.exe', 'server16.exe', 'server 16 licenciado.exe',
+                            'python.exe', 'pythonw.exe', 'python3.exe'):
+                continue
+            # Avoid querying command lines and paths of unrelated Windows processes.
+            try:
+                argv = process.cmdline()
+            except (psutil.AccessDenied, psutil.NoSuchProcess):
+                continue
+            args = ' '.join(argv or []).casefold()
+            if any(token in args for token in ('--club-environment', '--club-browser-worker')):
                 # A crashed FIFA can leave an old worker behind indefinitely.
                 # Only a worker's live FIFA owner can pin the visual cache.
                 try:

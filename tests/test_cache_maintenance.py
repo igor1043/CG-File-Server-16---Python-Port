@@ -98,6 +98,18 @@ class CacheMaintenanceTests(unittest.TestCase):
         key='a'*24;p=self.file('data/sceneassets/server16_frontend/'+key+'/model.rx3')
         self.file(str(p.parent.relative_to(self.root))+'/ready.json',json.dumps(dict(source=str(self.root/'missing.rar'))).encode())
         self.clean();self.assertTrue(p.exists())
+
+    def test_frontend_recovery_cache_joins_budget_when_original_exists(self):
+        source=self.file('StadiumGBD/source.rar',b'original')
+        models=[]
+        for i,key in enumerate(('a'*24+'_r1','b'*24)):
+            p=self.file('data/sceneassets/server16_frontend/'+key+'/model.rx3')
+            record=self.file(str(p.parent.relative_to(self.root))+'/ready.json',json.dumps(dict(source=str(source))).encode())
+            for path in (p,record):os.utime(path,(100+i,100+i))
+            models.append(p)
+        self.clean()
+        self.assertFalse(models[0].exists());self.assertTrue(models[1].exists())
+        self.assertEqual(source.read_bytes(),b'original')
     def test_match_route_invalidated_before_immutable_assets_removed(self):
         p=self.file('data/sceneassets/server16_match/'+'a'*32+'/model.rx3')
         route=self.file('data/fifarna/lua/assets/server16_match_176.lua',b'old route')

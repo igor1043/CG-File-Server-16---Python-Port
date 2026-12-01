@@ -225,13 +225,13 @@ class ChantsRuntime:
         candidates = [f for f in files if f != last_track] if len(files) > 1 else files
         return self.app._chants_rng.choice(candidates)
 
-    def _pick_crowd_track(self, folder, opponent, last_track=None, avoid_normal_repeat=True):
+    def _pick_crowd_track(self, folder, opponent, last_track=None, avoid_normal_repeat=True, *, away=False):
         if folder.name == 'Support':
             if not hasattr(self, '_rivals'):
                 self._rivals = RivalChants(self.app)
-            track = self._rivals.pick(folder, opponent, last_track)
+            track = self._rivals.pick(folder, opponent, last_track, away=away)
             if track is not None:
-                self.app.log(f'Rival chant selected: opponent={opponent}; file={track.name}')
+                self.app.log(f'Special crowd chant selected: opponent={opponent}; file={track.name}')
                 return track
         return self._pick_random_track(folder, last_track if avoid_normal_repeat else None)
 
@@ -244,7 +244,7 @@ class ChantsRuntime:
             if track.parent == folder:
                 raise
             self._rivals.reject(track)
-            self.app.log(f'Rival chant unavailable; falling back to Support: {track}', exc)
+            self.app.log(f'Special crowd chant unavailable; falling back to Support: {track}', exc)
             player.close()
             fallback = self._pick_random_track(folder, getattr(self.app, '_chants_last_track', None))
             if fallback is None:
@@ -844,15 +844,11 @@ class ChantsRuntime:
                     volume_index = 5
 
                 chants_dir = chants_root / subdir
-                if not chants_dir.exists():
-                    app._set_display_async("audio_next", f"Missing folder {subdir}")
-                    time.sleep(0.5)
-                    continue
-
                 last_played = getattr(app, "_chants_last_track", None)
                 track = self._pick_crowd_track(chants_dir, aid, last_track=last_played)
                 if track is None:
-                    app._set_display_async("audio_next", f"No tracks in {subdir}")
+                    status = f"No tracks in {subdir}" if chants_dir.exists() else f"Missing folder {subdir}"
+                    app._set_display_async("audio_next", status)
                     time.sleep(0.5)
                     continue
                 app._chants_last_track = track
@@ -977,10 +973,8 @@ class ChantsRuntime:
             subdir = "Complaint"
             volume_index = 5
         chants_dir = app.exedir / "FSW" / "Chants" / folder / subdir
-        if not chants_dir.exists():
-            return
         track = self._pick_crowd_track(chants_dir, getattr(app, 'HID', ''),
-                                       getattr(self, '_away_last_track', None), avoid_normal_repeat=False)
+                                       getattr(self, '_away_last_track', None), avoid_normal_repeat=False, away=True)
         if track is None:
             return
         base_volume = self._safe_float(parts[volume_index], 0.05)

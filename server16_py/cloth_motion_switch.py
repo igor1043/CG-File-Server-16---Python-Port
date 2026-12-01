@@ -4,6 +4,9 @@ import os
 import re
 import ctypes
 
+SCENES = ((1, "Jogo ao vivo"), (2, "Cenas e replays da transmissão"), (4, "Replay instantâneo"))
+ALL_SCENES = 7
+
 MODULE = "cloth_motion/cloth_motion.dll"
 
 def _atomic(path: Path, data: bytes) -> None:
@@ -44,6 +47,98 @@ class ClothMotionSwitch:
         self.ini_path=self.mods/"cloth_motion"/"cloth_motion.ini"
         self.dll_path=self.mods/"cloth_motion"/"cloth_motion.dll"
         self.state_path=self.mods/"cloth_motion"/"runtime_state.txt"
+
+    @property
+    def scope_path(self):
+        return self.ini_path.with_name("scope.ini")
+
+    def scene_mask(self):
+        try:
+            raw = self.scope_path.read_text(encoding="utf-8-sig")
+        except FileNotFoundError:
+            return ALL_SCENES
+        section = _section(raw)
+        body = raw[slice(*section)] if section else ""
+        value = re.search(r"(?mi)^[ \t]*scene_mask[ \t]*=[ \t]*([0-7])[ \t]*$", body)
+        if value:
+            return int(value[1])
+        legacy = re.search(r"(?mi)^[ \t]*replay_only[ \t]*=[ \t]*1[ \t]*$", body)
+        return 6 if legacy else ALL_SCENES
+
+    def set_options(self, *, master=None, changed=0, values=0):
+        from .club_environment import runtime_update_lock
+
+        if not self.available():
+            raise FileNotFoundError("Módulo de física de roupas indisponível.")
+        if (changed | values) & ~ALL_SCENES:
+            raise ValueError("Seleção de cenas inválida.")
+        with runtime_update_lock(self.scope_path):
+            old_mask = self.scene_mask()
+            new_mask = (old_mask & ~changed) | (values & changed)
+            if new_mask != old_mask:
+                before = self.scope_path.read_bytes() if self.scope_path.exists() else None
+                payload = f"[cloth_motion]\r\nscene_mask={new_mask}\r\n".encode("ascii")
+                _atomic(self.scope_path, payload)
+            try:
+                if master is not None and self.enabled() != master:
+                    self.set_enabled(master)
+            except Exception:
+                if new_mask != old_mask:
+                    if before is None:
+                        self.scope_path.unlink()
+                    else:
+                        _atomic(self.scope_path, before)
+                raise
+
+    @classmethod
+    def add_scope_menu(cls, app, parent, enabled):
+        import tkinter as tk
+        from tkinter import ttk, messagebox
+
+        labels = {
+            "pt": ("Quando aplicar", *(label for _, label in SCENES)),
+            "en": ("Apply during", "Live gameplay", "Broadcast scenes and replays", "Instant replay"),
+            "es": ("Cuándo aplicar", "Juego en vivo", "Escenas y repeticiones de TV", "Repetición instantánea"),
+        }
+        choices = [tk.BooleanVar(master=parent) for _ in SCENES]
+        button = ttk.Menubutton(parent)
+        menu = tk.Menu(button, tearoff=False)
+
+        def language():
+            return labels.get(str(app.settings.language).lower().split("-")[0], labels["en"])
+
+        def switch():
+            return cls(getattr(app, "exedir", app.base_dir))
+
+        def refresh(*_):
+            mask = switch().scene_mask()
+            for (bit, _), choice in zip(SCENES, choices):
+                choice.set(bool(mask & bit))
+            button.configure(text=f"{language()[0]} · {mask.bit_count()}/3")
+            if enabled.get():
+                app.cloth_physics_note.grid_remove()
+                button.grid(row=8, column=0, columnspan=2, padx=6, pady=(0,4), sticky="w")
+            else:
+                button.grid_remove()
+                app.cloth_physics_note.grid()
+
+        def save(bit, choice):
+            try:
+                switch().set_options(changed=bit, values=bit if choice.get() else 0)
+            except (ValueError, OSError) as exc:
+                messagebox.showerror(app.tr("module.cloth_physics"), str(exc), parent=app)
+            refresh()
+
+        def populate():
+            refresh()
+            menu.delete(0, "end")
+            for (bit, _), choice, label in zip(SCENES, choices, language()[1:]):
+                menu.add_checkbutton(label=label, variable=choice, command=lambda b=bit,c=choice: save(b,c))
+
+        menu.configure(postcommand=populate)
+        button.configure(menu=menu)
+        enabled.trace_add("write", refresh)
+        refresh()
 
     def available(self) -> bool:
         return self.dll_path.is_file() and self.ini_path.is_file() and self.list_path.is_file()

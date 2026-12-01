@@ -113,7 +113,23 @@ static void pageIdentity(){
     name="";assert(!pageView(0,read));name="game/screens/fluxHub/FluxHub";
     pointers.erase(0x30088);assert(!pageView(0,read));
 }
+static void selectedClubPreview(){
+    auto scope=careerScope();scope.page=PageKind::ClubBrowser;
+    scope.actualTeam=1043;scope.previewTeam=scope.team=567;
+    assert(scope.valid());
+    ReloadScopeGuard guard;
+    assert(!guard.observe(scope,1000));assert(guard.observe(scope,1500));
+    auto other=scope;other.previewTeam=other.team=598;
+    assert(!canDispatchReload(scope,other,0));assert(!guard.observe(other,2000));
+    assert(guard.observe(other,2500));
+    other.actualTeam=1035;assert(!canDispatchReload(scope,other,0));
+    scope.career=false;scope.epoch=0;scope.careerService=scope.careerRegistry=0;scope.careerThread=0;
+    assert(scope.valid());assert(canDispatchReload(scope,scope,0));
+    auto closed=scope;closed.previewTeam=0;assert(!closed.valid());
+    auto stale=scope;stale.previewTeam=598;assert(!stale.valid());
+    auto hub=scope;hub.previewTeam=0;hub.page=PageKind::Hub;assert(!hub.valid());
+}
 int main(){
-    capturedCrash();reloadAndSwitchSaves();missingIdentity();repeatedApply();pageIdentity();
+    capturedCrash();reloadAndSwitchSaves();missingIdentity();repeatedApply();pageIdentity();selectedClubPreview();
     std::puts("PASS frontend reload: captured wrong-owner crash, stable page/epoch, stale requests, save switches, boot exclusions, repeated reloads, page teardown");
 }

@@ -28,15 +28,25 @@ class LiveClothTests(unittest.TestCase):
             switch=install(getattr(selector.app,'exedir',selector.app.base_dir))
             try:
                 selector.open(hub=True);selector.handle(16,3);panel=selector.prematch_panel
-                panel.activate(5);self.assertFalse(panel.cloth_enabled);selector.handle(16,2)
-                self.assertTrue(switch.enabled())
-                selector.handle(16,3);panel=selector.prematch_panel;panel.activate(5);selector.handle(16,1)
-                self.assertFalse(switch.enabled());self.assertIn(b'cloth_motion',switch.list_path.read_bytes())
+                panel.activate(5)
+                selector.handle(16,1);selector.handle(16,2);selector.handle(7,0)
+                self.assertFalse(panel.cloth_enabled);self.assertEqual(panel.cloth_mask,6)
+                selector.handle(16,2)
+                self.assertTrue(switch.enabled());self.assertEqual(switch.scene_mask(),7)
                 selector.handle(16,3);panel=selector.prematch_panel;panel.activate(5)
-                original=panel.store.path.read_bytes()
+                selector.handle(16,1);selector.handle(16,2);selector.handle(7,0)
+                # An in-match editor changed a different scene while the draft was open.
+                switch.set_options(changed=4,values=0)
+                selector.handle(16,1)
+                self.assertFalse(switch.enabled());self.assertEqual(switch.scene_mask(),2)
+                self.assertIn(b'cloth_motion',switch.list_path.read_bytes())
+                selector.handle(16,3);panel=selector.prematch_panel;panel.activate(5)
+                selector.handle(16,1);selector.handle(16,3);selector.handle(7,0)
+                original=panel.store.path.read_bytes();scope=switch.scope_path.read_bytes()
                 with patch.object(panel.cloth,'set_enabled',side_effect=OSError('disk full')):
                     panel.activate(len(panel.ROWS)+1)
                 self.assertEqual(original,panel.store.path.read_bytes());self.assertFalse(switch.enabled())
+                self.assertEqual(scope,switch.scope_path.read_bytes())
                 self.assertIn('possível',panel.message)
             finally:selector.shutdown()
 
@@ -46,6 +56,7 @@ class LiveClothTests(unittest.TestCase):
             try:
                 selector.open(audio=True);panel=selector.audio_panel
                 panel.activate(1)  # Graphics category.
+                panel.activate(0)  # Cloth submenu.
                 before=(selector.app._crowd_master_volume,selector.app._goal_master_volume)
                 panel.handle(6,0)
                 self.assertFalse(switch.enabled())

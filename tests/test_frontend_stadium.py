@@ -44,9 +44,59 @@ class FrontendStadiumTest(unittest.TestCase):
         self.assertEqual(route.read_bytes(),before)
         self.assertTrue((self.game/first['model']).exists())
 
+    def test_unreadable_cache_uses_one_reusable_recovery_without_touching_old_files(self):
+        from unittest.mock import patch
+        first=prepare(self.game,130022,176)
+        old=self.game/first['model']
+        marker=old.parent/'ready.json'
+        original=Path.is_file
+        def inaccessible(path):
+            if path==marker:raise PermissionError('cache belongs to another token')
+            return original(path)
+        with patch.object(Path,'is_file',inaccessible):
+            recovered=prepare(self.game,130022,176)
+            again=prepare(self.game,130022,261)
+        self.assertTrue(recovered['cache_recovered'])
+        self.assertNotEqual(recovered['model'],first['model'])
+        self.assertEqual(again['model'],recovered['model'])
+        self.assertTrue(again['cache_hit'])
+        self.assertEqual(old.read_bytes(),b'RX3l'+bytes(60))
+        self.assertEqual(len(list(old.parent.parent.iterdir())),2)
+        self.assertIn(recovered['model'],(self.game/'data/fifarna/lua/assets/server16_frontend_176.lua').read_text())
+
+    def test_corrupt_cache_is_rebuilt_without_overwriting_the_previous_identity(self):
+        first=prepare(self.game,130022,176)
+        old=self.game/first['model']
+        old.write_bytes(b'broken model')
+        recovered=prepare(self.game,130022,176)
+        self.assertTrue(recovered['cache_recovered'])
+        self.assertEqual(old.read_bytes(),b'broken model')
+        self.assertEqual((self.game/recovered['model']).read_bytes(),b'RX3l'+bytes(60))
+
     def test_no_assignment_has_no_filesystem_effect(self):
         with self.assertRaises(LookupError):prepare(self.game,999,176)
         self.assertFalse((self.game/'data').exists())
+
+    def test_preparation_progress_reports_completed_work_and_waits_for_engine(self):
+        events=[]
+        prepare(self.game,130022,176,progress=lambda percent, stage: events.append((int(percent),stage)))
+        self.assertEqual(events[0],(5,'resolve'))
+        self.assertEqual(events[-1],(90,'prepared'))
+        self.assertEqual([v for v,_ in events],sorted(v for v,_ in events))
+        self.assertIn((80,'copy'),events)
+        self.assertFalse(any(value>=100 for value,_ in events))
+        cached=[]
+        prepare(self.game,130022,261,progress=lambda value, stage:cached.append(stage))
+        self.assertNotIn('copy',cached)
+
+    def test_progress_snapshot_identifies_game_and_club_and_never_claims_scene_ready(self):
+        from server16_py.frontend_stadium import PreparationProgress
+        progress=PreparationProgress(self.game,130022,176,4321)
+        progress(60,'copy');progress(20,'copy');progress(100,'scene')
+        text=progress.path.read_text(encoding='utf16')
+        self.assertIn('pid=4321',text);self.assertIn('team=130022',text)
+        self.assertIn('percent=95',text);self.assertIn('stage=scene',text)
+        self.assertNotIn('100',text)
 
     def test_catalog_package_hint_cannot_replace_the_clubs_predefined_native_ground(self):
         folder=self.game/'ModCarrerMode/data/catalogs';folder.mkdir(parents=True)

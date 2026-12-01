@@ -13,6 +13,10 @@ cl /nologo /O2 /W4 /WX /EHsc /std:c++17 /MT "%~dp0..\tests\native_extra_scenes_t
 if errorlevel 1 exit /b 1
 native_extra_scenes_teams_test.exe
 if errorlevel 1 exit /b 1
+cl /nologo /O2 /W4 /WX /EHsc /std:c++17 /MT "%~dp0..\tests\native_var_opening_test.cpp" /Fe:native_var_opening_test.exe
+if errorlevel 1 exit /b 1
+native_var_opening_test.exe
+if errorlevel 1 exit /b 1
 cl /nologo /O2 /W4 /WX /LD /EHsc /std:c++17 /MT "%~dp0..\native_mods\extra_scenes\extra_scenes.cpp" /Fe:extra_scenes.dll /link /INCREMENTAL:NO user32.lib
 set result=%errorlevel%
 popd

@@ -606,13 +606,19 @@ class Server16App(tk.Tk):
             "ClothPhysics": "module.cloth_physics",
             "Ultrawide": "module.ultrawide",
             "LowDrivenShot": "module.low_driven_shot",
+            "Adboards": "module.adboards",
         }
         for name, check in self.module_checks.items():
-            check.configure(text=self.tr(module_map.get(name, name)))
+            label=self.tr(module_map.get(name,name))
+            if name=='Adboards' and label=='module.adboards':
+                label={'pt':'Adboards personalizados','en':'Custom adboards','es':'Vallas personalizadas'}.get(self.localization.language,'Custom adboards')
+            check.configure(text=label)
         if hasattr(self,"cloth_physics_note"):
             self.cloth_physics_note.configure(text=self.tr("module.cloth_physics_note"))
         if hasattr(self, "ultrawide_restart_note"):
             self.ultrawide_restart_note.configure(text=self.tr("module.ultrawide_restart_note"))
+        if hasattr(self, "_borderless"):
+            self._borderless.localize()
 
     def _apply_camera_localization(self) -> None:
         if self.camera_select_button is not None:
@@ -864,22 +870,26 @@ class Server16App(tk.Tk):
         if len(line)>65536:line='[message truncated]\n'+line[-65500:]
         try:
             with self._log_lock:
+                if getattr(self, '_runtime_log_closed', False):
+                    return
                 if self.log_path.exists() and self.log_path.stat().st_size>FILE_LIMIT:
                     trim_log(self.base_dir,self.log_path,TAIL_BYTES,LogCleanupResult())
+                generation = getattr(self, '_log_generation', 0)
                 with self.log_path.open("a", encoding="utf-8") as handle:
                     handle.write(line + "\n")
         except Exception:
-            pass
-        self._post_ui(self._append_log_line,line)
+            generation = getattr(self, '_log_generation', 0)
+        self._post_ui(self._append_log_line, (generation, line))
 
-    def _append_log_line(self,line) -> None:
+    def _append_log_line(self, line, *more) -> None:
         if self.log_widget is not None:
             if self._log_widget_is_near_bottom():
                 self._log_autofollow = True
             self.log_widget.configure(state="normal")
-            line=str(line)[-65536:]
-            self.log_widget.insert("end", line + "\n")
-            self._log_ui_lines=getattr(self,'_log_ui_lines',0)+line.count('\n')+1
+            generation = getattr(self, '_log_generation', 0)
+            batch = ''.join(message[-65536:] + '\n' for epoch, message in (line, *more) if epoch == generation)
+            self.log_widget.insert("end", batch)
+            self._log_ui_lines = getattr(self, '_log_ui_lines', 0) + batch.count('\n')
             if self._log_ui_lines>UI_LINES:
                 self.log_widget.delete('1.0',f'{self._log_ui_lines-UI_LINES+1}.0')
                 self._log_ui_lines=UI_LINES
@@ -900,16 +910,40 @@ class Server16App(tk.Tk):
         self._ui_event_job=None
         if self._closing:
             return
+        deadline = perf_counter() + 0.008
+        pending_logs = []
+        pending_chars = 0
+
+        def flush_logs():
+            nonlocal pending_chars
+            if pending_logs:
+                self._append_log_line(*pending_logs)
+                pending_logs.clear()
+                pending_chars = 0
+
         for _ in range(100):
+            if perf_counter() >= deadline:
+                break
             try:
-                callback,args=self._ui_events.get_nowait()
+                callback, args = self._ui_events.get_nowait()
             except queue.Empty:
                 break
             try:
-                callback(*args)
+                if callback == self._append_log_line:
+                    pending_logs.append(args[0])
+                    pending_chars += len(args[0][1])
+                    if pending_chars >= 65536:
+                        flush_logs()
+                else:
+                    flush_logs()
+                    callback(*args)
             except Exception as exc:
-                self.log('Queued UI callback failed',exc)
-        self._ui_event_job=self.after(50,self._drain_ui_events)
+                pending_logs.clear()
+                pending_chars = 0
+                self.log('Queued UI callback failed', exc)
+        flush_logs()
+        delay = 50 if self._ui_events.empty() else 15
+        self._ui_event_job = self.after(delay, self._drain_ui_events)
 
     def _log_widget_is_near_bottom(self) -> bool:
         if self.log_widget is None:
@@ -1038,16 +1072,21 @@ class Server16App(tk.Tk):
             anchor="w",
         )
         self.help_label.pack(side="left")
+        display_modes = tk.Frame(help_bar, bg=self.bg)
+        display_modes.pack(side="right")
         ultrawide_var = tk.BooleanVar(value=False)
         self.module_vars["Ultrawide"] = ultrawide_var
         ultrawide_switch = ttk.Checkbutton(
-            help_bar,
+            display_modes,
             text=self.tr("module.ultrawide"),
             style="Switch.TCheckbutton",
             variable=ultrawide_var,
             command=lambda: self._on_module_toggle("Ultrawide", ultrawide_var),
         )
-        ultrawide_switch.pack(side="right")
+        ultrawide_switch.pack(anchor="e")
+        from .borderless import Borderless
+        self._borderless = Borderless(self, display_modes)
+        self._borderless.control.pack(anchor="e", pady=(3, 0))
         self.module_checks["Ultrawide"] = ultrawide_switch
         self.ultrawide_restart_note = tk.Label(
             help_bar, text=self.tr("module.ultrawide_restart_note"),
@@ -1477,10 +1516,11 @@ class Server16App(tk.Tk):
 
     def _set_display(self, key: str, text: str) -> None:
         primary = self.labels.get(key)
-        if primary is not None:
+        if primary is not None and primary.cget("text") != text:
             primary.configure(text=text)
         for widget in self.info_labels.get(key, []):
-            widget.configure(text=text)
+            if widget.cget("text") != text:
+                widget.configure(text=text)
         if key == "stadium":
             self._update_stadium_preview(text)
 
@@ -1489,11 +1529,16 @@ class Server16App(tk.Tk):
 
     def _on_dashboard_configure(self, _event=None) -> None:
         if self.dashboard_canvas is not None and self.dashboard_content is not None:
-            self.dashboard_canvas.configure(scrollregion=self.dashboard_canvas.bbox("all"))
+            region = self.dashboard_canvas.bbox("all")
+            if region != getattr(self, "_dashboard_scrollregion", None):
+                self.dashboard_canvas.configure(scrollregion=region)
+                self._dashboard_scrollregion = region
 
     def _on_dashboard_canvas_configure(self, event) -> None:
         if self.dashboard_canvas is not None and self.dashboard_window_id is not None:
-            self.dashboard_canvas.itemconfigure(self.dashboard_window_id, width=event.width)
+            if event.width != getattr(self, "_dashboard_width", None):
+                self.dashboard_canvas.itemconfigure(self.dashboard_window_id, width=event.width)
+                self._dashboard_width = event.width
 
     def _on_dashboard_mousewheel(self, event) -> None:
         if self.tabview is None or self.dashboard_canvas is None:
@@ -1532,7 +1577,11 @@ class Server16App(tk.Tk):
                 break
         if not belongs_to_dashboard:
             return
-        self.dashboard_canvas.yview_scroll(int(-1 * (event.delta / 120)), "units")
+        delta = getattr(self, "_dashboard_wheel_delta", 0) + event.delta
+        steps = int(delta / 120)
+        self._dashboard_wheel_delta = delta - 120 * steps
+        if steps:
+            self.dashboard_canvas.yview_scroll(-steps, "units")
 
     def _build_placeholder(self, parent: tk.Misc, width: int, height: int, text: str, bg: str | None = None) -> tk.Canvas:
         bg_color = bg or self.card_soft
@@ -1837,6 +1886,7 @@ class Server16App(tk.Tk):
             "DiscordRPC",
             "ClothPhysics",
             "LowDrivenShot",
+            "Adboards",
         ]
         for idx, name in enumerate(module_names):
             initial = self._discord_rpc_enabled if name == "DiscordRPC" else False
@@ -1855,6 +1905,7 @@ class Server16App(tk.Tk):
         self.cloth_physics_note=tk.Label(modules,text=self.tr("module.cloth_physics_note"),bg=self.card,fg=self.muted,font=("Segoe UI",8))
         self.cloth_physics_note.grid(
             row=8,column=0,columnspan=2,padx=6,pady=(0,4),sticky="w")
+        ClothMotionSwitch.add_scope_menu(self, modules, self.module_vars["ClothPhysics"])
 
         notification_switch = ttk.Checkbutton(
             card,
@@ -2698,13 +2749,17 @@ class Server16App(tk.Tk):
         self.update_idletasks()
 
     def _set_process_status(self, text: str, color: str | None = None) -> None:
-        if self.status_pill is not None:
-            self.status_pill.configure(text=text, fg=color or self.accent)
+        pill = self.status_pill
+        if pill is not None:
+            foreground = color or self.accent
+            if pill.cget("text") != text or pill.cget("fg") != foreground:
+                pill.configure(text=text, fg=foreground)
 
     def _sync_page_banner(self, page_name: str) -> None:
-        self._set_display("page", page_name or "-")
-        if self.page_banner is not None:
-            self.page_banner.configure(text=page_name or "-")
+        text = page_name or "-"
+        self._set_display("page", text)
+        if self.page_banner is not None and self.page_banner.cget("text") != text:
+            self.page_banner.configure(text=text)
 
     def _should_auto_apply_runtime(self, page_name: str) -> bool:
         cleanup=getattr(self,'_native_asset_cleanup',None)
@@ -2797,7 +2852,7 @@ class Server16App(tk.Tk):
 
     def _load_module_states(self) -> None:
         self._refresh_career_idle_background()
-        module_names = ["Stadium", "TvLogo", "ScoreBoard", "Movies", "Autorun", "StadiumNet", "Chants", "StadiumName", "AwayChants", "AwayClubSong", "TeamEntrance"]
+        module_names = ["Stadium", "TvLogo", "ScoreBoard", "Movies", "Autorun", "StadiumNet", "Chants", "StadiumName", "AwayChants", "AwayClubSong", "TeamEntrance", "Adboards"]
         ensure_audio_module_defaults(self.settings_ini)
         self.module_states = {name: module_setting_enabled(self.settings_ini, name) for name in module_names}
         previous_rpc_state = self._discord_rpc_enabled
@@ -2919,8 +2974,13 @@ class Server16App(tk.Tk):
                      if session.thread.is_alive())
 
     def _clear_session_logs(self) -> None:
+        if getattr(self, '_log_cleanup_pending', False):
+            return
+        self._log_cleanup_pending = True
         if self.clear_logs_button is not None:self.clear_logs_button.configure(state='disabled')
-        with self._log_lock:self._prepare_runtime_log()
+        with self._log_lock:
+            self._log_generation = getattr(self, '_log_generation', 0) + 1
+            self._prepare_runtime_log()
         if self.log_widget is not None:
             self.log_widget.configure(state='normal');self.log_widget.delete('1.0','end');self.log_widget.configure(state='disabled')
         self._log_ui_lines=0
@@ -2931,13 +2991,14 @@ class Server16App(tk.Tk):
         self._session_logs.clear(complete)
 
     def _finish_clear_logs(self):
+        self._log_cleanup_pending = False
         if self.clear_logs_button is not None:self.clear_logs_button.configure(state='normal')
 
     def _clean_generated_cache(self) -> None:
         if not messagebox.askyesno(self.tr('storage.title'),self.tr('storage.confirm')):
             return
         if self.clean_cache_button is not None:self.clean_cache_button.configure(state='disabled')
-        self._session_logs.clear(lambda report:self.log(f'Obsolete session logs cleared: {report.freed} bytes; {len(report.failed)} busy paths; last two diagnostic sessions retained'))
+        self._clear_session_logs()
         def complete(report):
             self.log(f'Visual cache request completed: {report.files} paths, {report.released_bytes} bytes released, {report.moved_bytes} bytes quarantined')
             size_text=f'{report.released_bytes/(1024*1024):.1f} MB'
@@ -3189,6 +3250,8 @@ class Server16App(tk.Tk):
             from .ultrawide_background import NATIVE, NOTFOUND, PRESSSTART
             targets = TARGETS | {path.as_posix().casefold() for path in (NATIVE, NOTFOUND, PRESSSTART)}
             self.log('Career/panorama loose UI activation', activate(self.exedir, targets=targets))
+            from .adboards_runtime import prepare_server_adboards
+            prepare_server_adboards(self)
             UltrawideSwitch(self.exedir).sync_background()
         except Exception as exc:
             self.log('Career/panorama UI activation unavailable', exc)
@@ -3198,7 +3261,9 @@ class Server16App(tk.Tk):
         diagnostics = getattr(self, '_startup_diagnostics', None)
         if diagnostics:
             diagnostics.prepare_launch(self.fifaEXE)
-        subprocess.Popen([self.fifaEXE], cwd=str(Path(self.fifaEXE).resolve().parent), shell=False)
+        self._borderless.launch(
+            lambda: subprocess.Popen([self.fifaEXE], cwd=str(Path(self.fifaEXE).resolve().parent), shell=False)
+        )
         self.log(f"Launched FIFA executable: {self.fifaEXE}")
 
     def _sync_competition_icons(self) -> None:
@@ -3569,7 +3634,8 @@ class Server16App(tk.Tk):
         return abs(width - screen_width) <= tolerance and abs(height - screen_height) <= tolerance
 
     def _restore_fifa_fullscreen(self) -> None:
-        if not self._fifa_hwnd:
+        if not self._fifa_hwnd or self._borderless.protects(self._fifa_hwnd):
+            self._restore_fullscreen_on_hide = False
             return
         self._focus_fifa_window()
         try:
@@ -3613,13 +3679,21 @@ class Server16App(tk.Tk):
             return int(self.memory.process_id)
         if not self.MP:
             return 0
+        name = self.MP.lower()
+        now = perf_counter()
+        cached_name, expires, pid = getattr(self, "_fifa_pid_lookup", ("", 0.0, 0))
+        if cached_name == name and now < expires:
+            return pid
+        pid = 0
         try:
             for proc in psutil.process_iter(["pid", "name"]):
-                if Path((proc.info.get("name") or "")).stem.lower() == self.MP.lower():
-                    return int(proc.info["pid"])
+                if Path((proc.info.get("name") or "")).stem.lower() == name:
+                    pid = int(proc.info["pid"])
+                    break
         except Exception:
-            return 0
-        return 0
+            pass
+        self._fifa_pid_lookup = (name, now + 0.75, pid)
+        return pid
 
     def apply_bootstrap_files(self) -> None:
         if self.fifaEXE == "default":
@@ -3711,6 +3785,11 @@ class Server16App(tk.Tk):
         self.settings_ini.write(name, "1" if enabled else "0", "Modules")
         self.settings_ini.save()
         self.module_states[name] = enabled
+        if name=='Adboards':
+            message=self.tr('message.adboards_next_launch')
+            if message=='message.adboards_next_launch':
+                message={'pt':'Adboards: alteração aplicada na próxima abertura do FIFA.','en':'Adboards: change applies the next time FIFA opens.','es':'Vallas: el cambio se aplica al volver a abrir FIFA.'}.get(self.localization.language,'Adboards: change applies the next time FIFA opens.')
+            self._set_process_status(message,self.accent)
         if name == "TeamEntrance" and not enabled:
             self.entrance_runtime.reset()
         self.log(f"Module '{name}' {'enabled' if enabled else 'disabled'} by user")
@@ -4197,11 +4276,11 @@ class Server16App(tk.Tk):
                 # Try to reconnect if not connected
                 self.discord_rpc.connect()
             
-            page_name = self.labels.get("page", tk.Label()).cget("text") if "page" in self.labels else self.lastpagename
+            page_name = self.labels["page"].cget("text") if "page" in self.labels else self.lastpagename
             
             # Get current match state
-            score_home = self.labels.get("home_goals", tk.Label()).cget("text") if "home_goals" in self.labels else "0"
-            score_away = self.labels.get("away_goals", tk.Label()).cget("text") if "away_goals" in self.labels else "0"
+            score_home = self.labels["home_goals"].cget("text") if "home_goals" in self.labels else "0"
+            score_away = self.labels["away_goals"].cget("text") if "away_goals" in self.labels else "0"
             # Read match time directly from memory to avoid stale UI label values.
             match_time = "00:00"
             raw_time = self._try_read_optional_int(self.offsets.GAMESTATSBASE, self.offsets.GAMERANTIME)
@@ -4210,8 +4289,8 @@ class Server16App(tk.Tk):
                 minutes, seconds = divmod(max(0, total_seconds), 60)
                 match_time = f"{minutes:02d}:{seconds:02d}"
             elif "timer" in self.labels:
-                match_time = self.labels.get("timer", tk.Label()).cget("text")
-            game_state = self.labels.get("game_state", tk.Label()).cget("text") if "game_state" in self.labels else "Idle"
+                match_time = self.labels["timer"].cget("text")
+            game_state = self.labels["game_state"].cget("text") if "game_state" in self.labels else "Idle"
             pause_menu_tokens = ("fluxhub", "stadiumpan")
             if any(token in (page_name or "").lower() for token in pause_menu_tokens):
                 # These pages are in-match pause hubs, so expose paused explicitly to RPC.
@@ -4517,7 +4596,6 @@ class Server16App(tk.Tk):
         scoreboard_options=getattr(self,'scoreboard_options',None)
         if scoreboard_options is not None:step('scoreboard options',scoreboard_options.close)
         maintenance=getattr(self,'_session_logs',None)
-        if maintenance is not None:step('log maintenance',maintenance.close)
         caches=getattr(self,'_visual_caches',None)
         if caches is not None:step('visual cache maintenance',caches.close)
         diagnostics = getattr(self, '_startup_diagnostics', None)
@@ -4527,6 +4605,8 @@ class Server16App(tk.Tk):
         def cancel_jobs():
             for job in self.tk.call('after', 'info'):
                 step('cancel timer', lambda job=job:self.after_cancel(job))
+        if hasattr(self, "_borderless"):
+            step('borderless display setup', self._borderless.close)
         step('timers', cancel_jobs)
         step('startup splash', self._dismiss_launch_splash)
         closing_splash = step('closing splash creation', self._show_closing_splash)
@@ -4559,16 +4639,26 @@ class Server16App(tk.Tk):
         if self._d3d_injector is not None:
             step('overlay mapping', self._d3d_injector.destroy)
         step('game process handle', self.memory.close)
-        # Frozen builds own the process; after cleanup, do not enter Tcl/CLR
-        # destruction/finalization that can leave the hidden process alive.
-        if closing_splash is not None and not getattr(sys, 'frozen', False):
-            step('closing splash', lambda:closing_splash.close(min_visible=0.7))
-        step('quit event loop', self.quit)
-        if not getattr(sys, 'frozen', False):
-            step('destroy windows', self.destroy)
-        self._shutdown_complete = True
         step('completion log', lambda:self.log("Shutdown: cleanup complete"))
-        finish_frozen_process()
+        with self._log_lock:
+            self._runtime_log_closed = True
+        if maintenance is not None:
+            step('log maintenance', lambda:maintenance.close(reset=True, wait=False))
+
+        def finish_after_logs():
+            if maintenance is not None and maintenance.thread.is_alive():
+                self.after(50, finish_after_logs)
+                return
+            # Frozen builds finish explicitly to avoid waiting on native finalizers.
+            if closing_splash is not None and not getattr(sys, 'frozen', False):
+                step('closing splash', lambda:closing_splash.close(min_visible=0.7))
+            step('quit event loop', self.quit)
+            if not getattr(sys, 'frozen', False):
+                step('destroy windows', self.destroy)
+            self._shutdown_complete = True
+            finish_frozen_process()
+
+        finish_after_logs()
 
     def _retry_close(self) -> None:
         self._close_pending = False

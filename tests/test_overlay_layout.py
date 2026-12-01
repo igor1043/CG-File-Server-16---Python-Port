@@ -62,6 +62,10 @@ def panel_states(selector):
         yield f'prematch-{crowd}',PrematchPanel(selector,crowd=crowd)
     settings=MatchSettingsPanel(selector)
     yield 'presentation',settings
+    with patch.object(settings.cloth,'available',return_value=True):
+        settings.activate(5)
+        yield 'cloth-prematch',settings.child
+        settings.close_cloth()
     for goal in (False,True):
         smoke=SmokeSettingsPanel(settings);smoke.goal=goal;smoke.focus=28
         yield f'smoke-{goal}',smoke
@@ -78,6 +82,10 @@ def panel_states(selector):
         for page in ('home','graphics','camera'):
             hub.page=page
             yield 'match-'+page,hub
+    hub.page='graphics'
+    with patch.object(selector,'match_eligible',return_value=True), patch.object(selector,'_context',return_value=selector.context):
+        hub.activate(0)
+        yield 'cloth-match',hub.child
     extra=ExtraScenesPanel(hub,prematch=True)
     yield 'extra-scenes-hidden',extra
     options=[dict(name='W'*80,commentator='W'*100)]

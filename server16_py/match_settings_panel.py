@@ -4,7 +4,8 @@ from .input_hints import action_label, navigation_hint, footer_y, panel_function
 from .match_presentation import MatchPresentation, PresentationOptions
 from .overlay_canvas import OverlayDraw, FOCUSED_PRIMARY, draw_focus_ring
 from .panel_navigation import move_focus
-from .cloth_motion_switch import ClothMotionSwitch, _atomic
+from .cloth_motion_switch import ClothMotionSwitch, SCENES, _atomic
+from .cloth_settings_panel import ClothSettingsPanel
 from .smoke_settings_panel import SmokeSettingsPanel
 from .native_feature_switch import UltrawideSwitch
 from .career_feedback import show_ultrawide_restart
@@ -25,6 +26,7 @@ class MatchSettingsPanel:
         self.store = MatchPresentation(getattr(selector.app, 'exedir', selector.app.base_dir))
         self.cloth = ClothMotionSwitch(getattr(selector.app, 'exedir', selector.app.base_dir))
         self.cloth_enabled = self.cloth_original = self.cloth.enabled()
+        self.cloth_mask = self.cloth_original_mask = self.cloth.scene_mask()
         self.ultrawide=UltrawideSwitch(getattr(selector.app, 'exedir', selector.app.base_dir))
         try:
             self.options = self.store.load()
@@ -39,6 +41,17 @@ class MatchSettingsPanel:
 
     def close_smoke(self):
         self.child=None;self.HEIGHT=597;self.focus=6;self.selector.render()
+
+    def edit_cloth(self, index):
+        if index == 0:
+            self.cloth_enabled = not self.cloth_enabled
+        else:
+            self.cloth_mask ^= SCENES[index-1][0]
+
+    def close_cloth(self):
+        self.child = None
+        self.focus = 5
+        self.selector.render()
 
     def enabled(self, focus):
         if focus == 5:
@@ -60,8 +73,10 @@ class MatchSettingsPanel:
                 previous = self.store.path.read_bytes() if self.store.path.exists() else None
                 self.store.save(self.options)
                 try:
-                    if self.cloth_enabled != self.cloth_original:
-                        self.cloth.set_enabled(self.cloth_enabled)
+                    changed = self.cloth_original_mask ^ self.cloth_mask
+                    master = self.cloth_enabled if self.cloth_enabled != self.cloth_original else None
+                    if changed or master is not None:
+                        self.cloth.set_options(master=master, changed=changed, values=self.cloth_mask)
                 except Exception:
                     if previous is None:
                         self.store.path.unlink(missing_ok=True)
@@ -89,7 +104,8 @@ class MatchSettingsPanel:
             self.child=SmokeSettingsPanel(self);self.HEIGHT=self.child.HEIGHT;self.selector.render()
         elif self.enabled(focus):
             if focus == 5:
-                self.cloth_enabled = not self.cloth_enabled
+                self.child = ClothSettingsPanel(self, lambda: (self.cloth_enabled, self.cloth_mask),
+                                                self.edit_cloth, self.close_cloth, prematch=True)
             else:
                 key = self.store.KEYS[focus]
                 setattr(self.options, key, not getattr(self.options, key))
@@ -133,7 +149,7 @@ class MatchSettingsPanel:
         draw.rounded_rectangle((0, 0, self.WIDTH-1, self.HEIGHT-1), 18, fill='white', outline='#e0e6ee')
         draw.text((24, 22), 'Configurações da partida', font=self.selector.font(23, True), fill=ink)
         draw.text((24, 58), 'Apresentação, efeitos e física das roupas.', font=self.selector.font(15), fill=muted)
-        labels = ('Habilitar mascotes', 'Fumaça e pirotecnia', 'Na entrada da partida', 'Após o gol do mandante', 'Objetos de abertura da competição', 'Física de roupas · camisa e calção', 'Fumaça · duração e emissores', 'Ultrawide · requer reinício do FIFA')
+        labels = ('Habilitar mascotes', 'Fumaça e pirotecnia', 'Na entrada da partida', 'Após o gol do mandante', 'Objetos de abertura da competição', 'Física de roupas', 'Fumaça · duração e emissores', 'Ultrawide · requer reinício do FIFA')
         for i, (label, rect) in enumerate(zip(labels, self.ROWS)):
             active = self.cloth_enabled if i == 5 else self.ultrawide.enabled() if i==7 else getattr(self.options, self.store.KEYS[i]) if i<5 else False
             enabled = self.enabled(i)
@@ -141,7 +157,7 @@ class MatchSettingsPanel:
                 draw_focus_ring(draw, rect, 8)
             draw.text((rect[0]+12, rect[1]+8), label, font=self.selector.font(16, i < 2), fill=ink if enabled else muted,
                       max_width=(484 if i==6 else 463)-(rect[0]+12))
-            if i==6:
+            if i in (5,6):
                 draw.text((500,rect[1]+11),'Abrir ›',font=self.selector.font(13,True),fill=blue)
                 continue
             cy = (rect[1]+rect[3])/2

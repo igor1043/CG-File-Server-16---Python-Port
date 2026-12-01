@@ -112,6 +112,34 @@ class StadiumReplacementTests(unittest.TestCase):
         self.assertEqual(self.apply_synchronously('A'), '261')
         self.assertEqual(self.app.CCount, '0')
 
+    def test_stadium_camera_uses_pack_then_shared_fallback_for_each_slot(self):
+        for slot in ('176', '261'):
+            self.put(self.game/f'FSW/bcdata/camera/bcstadiumcams_{slot}.dat', f'fallback {slot}'.encode())
+        self.put(self.packages/'A/EntranceScene/bcstadiumcams_176.dat', b'A camera')
+        live = self.game/'data/bcdata/camera'
+
+        self.assertEqual(self.apply_synchronously('A'), '176')
+        self.assertEqual((live/'bcstadiumcams_176.dat').read_bytes(), b'A camera')
+
+        self.assertEqual(self.apply_synchronously('B'), '261')
+        self.assertEqual((live/'bcstadiumcams_261.dat').read_bytes(), b'fallback 261')
+        self.assertEqual((live/'bcstadiumcams_176.dat').read_bytes(), b'A camera')
+
+        self.assertEqual(self.apply_synchronously('C'), '176')
+        self.assertEqual((live/'bcstadiumcams_176.dat').read_bytes(), b'fallback 176')
+        self.assertEqual((live/'bcstadiumcams_261.dat').read_bytes(), b'fallback 261')
+
+    def test_missing_or_empty_camera_backups_preserve_the_live_slots(self):
+        live = self.game/'data/bcdata/camera'
+        for slot in ('176', '261'):
+            self.put(live/f'bcstadiumcams_{slot}.dat', f'existing camera {slot}'.encode())
+        self.put(self.packages/'A/EntranceScene/bcstadiumcams_176.dat', b'')
+        self.put(self.game/'FSW/bcdata/camera/bcstadiumcams_176.dat', b'')
+        self.assertEqual(self.apply_synchronously('A'), '176')
+        self.assertEqual(self.apply_synchronously('B'), '261')
+        for slot in ('176', '261'):
+            self.assertEqual((live/f'bcstadiumcams_{slot}.dat').read_bytes(), f'existing camera {slot}'.encode())
+
     def test_identical_size_and_timestamp_cannot_skip_different_texture_bytes(self):
         native = self.game/'FSW/Stadium/stadium/stadium_176_1_textures.rx3'
         pack = self.packages/'A/texture_day.rx3'

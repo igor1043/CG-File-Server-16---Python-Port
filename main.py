@@ -46,6 +46,18 @@ if __name__ == "__main__":
     if any(arg in sys.argv for arg in ('--club-environment','--club-environment-worker','--club-environment-check','--club-environment-install')):
         from server16_py.club_environment import main as run_club_environment
         raise SystemExit(run_club_environment())
+    from server16_py.league_background_directory import prepare_game, start_monitor
+
+    game_root = Path(sys.executable).resolve().parent if getattr(sys, 'frozen', False) else Path(__file__).resolve().parents[2]
+    if '--prepare-league-backgrounds' in sys.argv:
+        import json
+
+        output = Path(sys.argv[sys.argv.index('--prepare-league-backgrounds') + 1])
+        result = prepare_game(game_root)
+        output.write_text(json.dumps(result), encoding='utf-8')
+        raise SystemExit(0 if result['status'] == 'ready' else 2)
+    if len(sys.argv) == 1:
+        start_monitor(game_root)
     _set_windows_app_id()
     if getattr(sys, 'frozen', False):
         from threading import Thread

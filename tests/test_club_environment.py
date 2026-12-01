@@ -1,9 +1,37 @@
 import tempfile,unittest,sys,os
 from pathlib import Path
 from unittest.mock import patch
-from server16_py.club_environment import prepare_runtime,worker,atomic_copy,ENTRIES
+from server16_py.club_environment import prepare_runtime,worker,atomic_copy,ENTRIES,main
 
 class PortableRuntimeTest(unittest.TestCase):
+    def test_supervisor_exits_cleanly_when_fifa_exits_during_startup(self):
+        import psutil
+        from unittest.mock import Mock
+        pid=47760
+        with tempfile.TemporaryDirectory() as temp:
+            game=Path(temp).resolve()
+            args=['--club-environment','--game-root',str(game),'--pid',str(pid)]
+            closed=psutil.NoSuchProcess(pid)
+            process=Mock()
+            process.name.return_value='fifa16.exe'
+            process.exe.side_effect=closed
+            for lookup in ({'side_effect':closed}, {'return_value':process}):
+                with self.subTest(lookup=lookup),patch.object(psutil,'Process',**lookup):
+                    self.assertEqual(main(args),0)
+                    self.assertFalse((game/'ModCarrerMode/runtime').exists())
+
+    def test_editable_art_is_read_from_data_without_a_runtime_mirror(self):
+        with tempfile.TemporaryDirectory() as temp:
+            game=Path(temp);self.fixture(game)
+            art=game/'ModCarrerMode/data/club_environment/current_dressing_room/custom/1043/wall.png'
+            art.parent.mkdir(parents=True);art.write_bytes(b'original editable art')
+            legacy=game/'ModCarrerMode/data/club_environment/room/clubs/1043/wall.png'
+            legacy.parent.mkdir(parents=True);legacy.write_bytes(b'legacy art')
+            test=game/'ModCarrerMode/source/club_environment/room/test_fixture.py';test.write_text('not runtime')
+            _,runtime=prepare_runtime(game)
+            self.assertFalse((runtime/'current_dressing_room').exists());self.assertFalse((runtime/'room/clubs').exists())
+            self.assertFalse((runtime/'room/test_fixture.py').exists());self.assertEqual(art.read_bytes(),b'original editable art')
+
     def test_source_code_wins_over_old_seed_on_every_launch(self):
         with tempfile.TemporaryDirectory() as temp:
             game=Path(temp);self.fixture(game)

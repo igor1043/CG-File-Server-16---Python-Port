@@ -13,6 +13,8 @@ PANORAMA_TARGETS={
  'data/ui/nav/careermode/mainmenuhubflow.nav',
 }
 TARGETS=PANORAMA_TARGETS|{'data/ui/layout/careermanagerhubcfg.xml',
+                       'data/ui/game/components/careercomponents/careerhubwidget.big',
+                       'data/ui/game/screens/career/careerhubsummary.big',
                        'data/ui/game/screens/playnow/kickoffhub.big',
                        'data/ui/game/screens/settings/gamesettings.big',
                        'data/ui/nav/settingsflow.nav',

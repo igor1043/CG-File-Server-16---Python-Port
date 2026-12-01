@@ -20,6 +20,79 @@ class ClothMotionSwitchTests(unittest.TestCase):
         self.assertIn(b'; keep tuning\r\nenabled=0\r\nsolver_hz=120',self.switch.ini_path.read_bytes())
         self.switch.set_enabled(True);self.assertTrue(ClothMotionSwitch(self.root).enabled())
         self.assertEqual(self.switch.ini_path.read_bytes(),self.ini_before)
+    def test_scope_persists_independently_of_master_switch(self):
+        self.assertEqual(self.switch.scene_mask(), 7)
+        self.switch.scope_path.write_text('[cloth_motion]\nreplay_only=1\n')
+        self.assertEqual(self.switch.scene_mask(), 6)
+        for value in range(8):
+            self.switch.set_options(changed=7, values=value)
+            self.switch.set_enabled(False)
+            self.assertEqual(ClothMotionSwitch(self.root).scene_mask(), value)
+            self.switch.set_enabled(True)
+            self.assertEqual(self.switch.scene_mask(), value)
+        self.assertEqual(self.switch.ini_path.read_bytes(), self.ini_before)
+
+    def test_launcher_menu_before_game_directory_detection(self):
+        import tkinter as tk
+        from tkinter import ttk
+        from types import SimpleNamespace
+
+        window = tk.Tk()
+        window.withdraw()
+        try:
+            note = ttk.Label(window)
+            note.grid()
+            app = SimpleNamespace(base_dir=self.root / "launcher", cloth_physics_note=note,
+                                  settings=SimpleNamespace(language="pt"))
+            enabled = tk.BooleanVar(master=window, value=False)
+            ClothMotionSwitch.add_scope_menu(app, window, enabled)
+            button = next(item for item in window.winfo_children() if isinstance(item, ttk.Menubutton))
+            self.assertFalse(button.winfo_manager())
+
+            app.exedir = self.root
+            self.switch.set_options(changed=7, values=4)
+            enabled.set(True)
+            self.assertEqual(button.winfo_manager(), "grid")
+            self.assertIn("1/3", button["text"])
+            menu = button.nametowidget(str(button["menu"]))
+            window.tk.call(menu["postcommand"])
+            menu.invoke(0)
+            self.assertEqual(self.switch.scene_mask(), 5)
+            self.assertEqual(menu.type(1), 'checkbutton')
+            menu.invoke(1)
+            self.assertEqual(self.switch.scene_mask(), 7)
+            menu.invoke(2)
+            self.assertEqual(self.switch.scene_mask(), 3)
+            self.assertFalse(app.base_dir.exists())
+        finally:
+            window.destroy()
+
+    def test_overlay_scope_navigation(self):
+        from types import SimpleNamespace
+        from unittest.mock import Mock
+        from server16_py.match_hub_panel import MatchHubPanel
+        app = SimpleNamespace(exedir=self.root, base_dir=self.root, _resolve_fifa_pid=lambda: None)
+        selector = SimpleNamespace(app=app, render=Mock(), context=1, _context=lambda: 1,
+                                   match_eligible=lambda: True)
+        panel = MatchHubPanel(selector)
+        panel.page = "graphics"
+        panel.activate(0)
+        self.assertEqual(panel.page, "cloth")
+        panel.handle(16, 3)
+        self.assertEqual(self.switch.scene_mask(), 5)
+        panel.handle(16, 1)
+        self.assertFalse(self.switch.enabled())
+        panel.handle(16, 4)
+        self.assertEqual(self.switch.scene_mask(), 1)
+        panel.handle(16, 1)
+        self.assertTrue(self.switch.enabled())
+        self.assertEqual(self.switch.scene_mask(), 1)
+        left, top, _, _ = panel.child.targets()[1]
+        panel.handle(8, (top+2)<<16 | (left+2))
+        self.assertEqual(self.switch.scene_mask(), 0)
+        panel.handle(7, 0)
+        self.assertEqual(panel.page, "graphics")
+
     def test_duplicates_and_slashes(self):
         self.switch.list_path.write_bytes(self.list_before+b'CLOTH_MOTION/CLOTH_MOTION.DLL\r\n')
         self.switch.set_enabled(True)

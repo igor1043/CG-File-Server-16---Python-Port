@@ -18,6 +18,7 @@ from pathlib import Path
 
 from .file_tools import extract_archive
 from .ini_file import SessionIniFile
+from .asset_access import restore_asset_inheritance
 
 SLOTS = (176, 261)
 LUA_MARKER = '-- Server16 frontend stadium v1'
@@ -87,6 +88,46 @@ def validate_package(folder: Path) -> None:
             raise ValueError(f'Not an RX3 resource: {filename}')
 
 
+def readable_cache(folder: Path) -> bool:
+    record = folder/'ready.json'
+    if not record.is_file():
+        return False
+    json.loads(record.read_text(encoding='utf8'))
+    validate_package(folder)
+    for filename in ('texture_night.rx3', 'crowd_day.dat', 'NoSeats.rx3'):
+        path = folder/filename
+        if path.is_file():
+            with path.open('rb') as stream:
+                stream.read(1)
+    return True
+
+
+def select_cache(game: Path, source_key: str) -> tuple[Path, bool]:
+    """Keep live resources immutable and bypass unreadable caches without UAC."""
+    parent = game/'data/sceneassets/server16_frontend'
+    for attempt in range(8):
+        key = source_key if not attempt else f'{source_key}_r{attempt}'
+        folder = parent/key
+        try:
+            if not folder.exists():
+                return folder, False
+            if readable_cache(folder):
+                return folder, True
+        except (OSError, ValueError, UnicodeError):
+            # A cache created by another Windows token may be inaccessible.
+            # Leave it intact and reuse a deterministic recovery directory.
+            continue
+    raise PermissionError(f'No readable stadium cache available for {source_key}')
+
+
+def publish_cache_access(folder: Path) -> None:
+    # A same-volume move retains the temporary directory's private ACL.
+    # Reapply the destination inheritance without granting new explicit rights.
+    restore_asset_inheritance(folder, refresh=True)
+    for path in sorted(folder.rglob('*'), key=lambda item: len(item.parts)):
+        restore_asset_inheritance(path, refresh=True)
+
+
 def display_name(settings, name):
     configured=settings.read(name,'scoreboardstdname').rsplit(',',1)[0].strip()
     return configured or name
@@ -119,11 +160,31 @@ def native_fallback(game,team,slot):
     return {'mode':0,'team':team,'slot':slot,'display_name':'','source':'unassigned'}
 
 
-def prepare(game: Path, team: int, slot: int, *, publish=True, library=None, career=False, session=0) -> dict:
+class PreparationProgress:
+    """One atomic snapshot, tied to the FIFA process and requested club."""
+    def __init__(self, game, team, slot, owner_pid):
+        self.path = Path(game)/'ModCarrerMode/runtime/frontend_stadium_progress.ini'
+        self.team, self.slot, self.owner_pid = team, slot, owner_pid
+        self.percent = 0
+
+    def __call__(self, percent, stage):
+        self.percent = max(self.percent, min(95, int(percent)))
+        text = ('[progress]\n'
+                f'pid={self.owner_pid}\nteam={self.team}\nslot={self.slot}\n'
+                f'percent={self.percent}\nstage={stage}\n')
+        try:
+            atomic_write(self.path, text.encode('utf-16'))
+        except OSError:
+            pass  # Progress reporting cannot interrupt valid stadium loading.
+
+
+def prepare(game: Path, team: int, slot: int, *, publish=True, library=None, career=False, session=0, progress=None) -> dict:
     started = time.monotonic()
     game = Path(game).resolve()
     if not 0 < team <= 2_000_000 or slot not in SLOTS:
         raise ValueError('Invalid team or front-end slot')
+    report = progress or (lambda percent, stage: None)
+    report(5, 'resolve')
     settings = SessionIniFile(game/'FSW/settings.ini')
     names = assignment_names(settings.read(str(team), 'stadium'))
     from .frontend_stadium_selection import selection
@@ -149,11 +210,11 @@ def prepare(game: Path, team: int, slot: int, *, publish=True, library=None, car
     else:
         stat = source.stat()
         stamps = [(source.name, stat.st_size, stat.st_mtime_ns)]
-    key = hashlib.sha256(json.dumps(['frontend-v3', str(source.resolve()), stamps], ensure_ascii=False).encode()).hexdigest()[:24]
-    relative = Path('data/sceneassets/server16_frontend') / key
-    cache = game/relative
-    record_path = cache/'ready.json'
-    cache_hit = record_path.is_file()
+    source_key = hashlib.sha256(json.dumps(['frontend-v3', str(source.resolve()), stamps], ensure_ascii=False).encode()).hexdigest()[:24]
+    cache, cache_hit = select_cache(game, source_key)
+    report(15, 'cache')
+    key = cache.name
+    relative = cache.relative_to(game)
     extractor = 'cache' if cache_hit else 'folder'
     if not cache_hit:
         cache.parent.mkdir(parents=True, exist_ok=True)
@@ -162,23 +223,36 @@ def prepare(game: Path, team: int, slot: int, *, publish=True, library=None, car
             if source.is_dir():
                 original = package_root(source)
             else:
-                extractor = extract_archive(source, stage/'extracted')
+                report(20, 'extract')
+                extractor = extract_archive(source, stage/'extracted',
+                    progress_callback=(lambda done, total, name: report(20 + 35*done/max(1, total), 'extract')) if progress else None)
                 original = package_root(stage/'extracted')
             validate_package(original)
+            report(55, 'copy')
             prepared = stage/'ready'
             prepared.mkdir()
-            for src in original.rglob('*'):
-                if src.is_file() and not src.is_symlink():
-                    dest=prepared/src.relative_to(original)
-                    dest.parent.mkdir(parents=True,exist_ok=True)
-                    shutil.copy2(src,dest)
+            resources = [src for src in original.rglob('*') if src.is_file() and not src.is_symlink()]
+            total_bytes = sum(src.stat().st_size for src in resources)
+            copied = 0
+            for src in resources:
+                dest=prepared/src.relative_to(original)
+                dest.parent.mkdir(parents=True,exist_ok=True)
+                shutil.copy2(src,dest)
+                copied += src.stat().st_size
+                report(55 + 25*copied/max(1, total_bytes), 'copy')
             record = {'version':3, 'key':key, 'source':str(source), 'name':name}
-            (prepared/'ready.json').write_text(json.dumps(record, ensure_ascii=False), encoding='utf8')
             if not cache.exists():
-                os.replace(prepared, cache)
+                os.rename(prepared, cache)
+                publish_cache_access(cache)
+                atomic_write(cache/'ready.json', json.dumps(record, ensure_ascii=False).encode('utf8'))
+                restore_asset_inheritance(cache/'ready.json', refresh=True)
+            elif not readable_cache(cache):
+                raise PermissionError(f'Stadium cache changed during preparation: {cache}')
+    report(85, 'validate')
     validate_package(cache)
     result = {'mode':1,'team':team, 'slot':slot, 'name':name, 'key':key,'display_name':display_name(settings,name),
               'source':str(source), 'archive':source.is_file(), 'cache_hit':cache_hit,
+              'cache_recovered':key != source_key,
               'extractor':extractor, 'elapsed_ms':round((time.monotonic()-started)*1000),
               'model':(relative/'model.rx3').as_posix(),
               'day':(relative/'texture_day.rx3').as_posix(),
@@ -198,6 +272,7 @@ def prepare(game: Path, team: int, slot: int, *, publish=True, library=None, car
         atomic_write(photo, transparent_dds())
         publish_metadata(game,result)
         atomic_write(game/'ModCarrerMode/runtime/frontend_stadium_last.json', json.dumps(result, ensure_ascii=False, indent=2).encode('utf8'))
+    report(90, 'prepared')
     return result
 
 
@@ -210,17 +285,22 @@ def main(argv=None):
     parser.add_argument('--library', type=Path)
     parser.add_argument('--career', action='store_true')
     parser.add_argument('--session', type=int, default=0)
+    parser.add_argument('--owner-pid', type=int, default=0)
     args = parser.parse_args(argv)
+    progress = PreparationProgress(args.game_root, args.team, args.slot, args.owner_pid)
     try:
         result = prepare(args.game_root, args.team, args.slot, publish=not args.prepare_only, library=args.library,
-                         career=args.career,session=args.session)
+                         career=args.career,session=args.session,progress=progress)
+        progress(95, 'scene')
         print(json.dumps(result, ensure_ascii=True))
         return 0
     except LookupError:
         result=native_fallback(args.game_root,args.team,args.slot)
         if not args.prepare_only:publish_metadata(args.game_root,result)
+        progress(95, 'scene' if result['mode'] else 'unassigned')
         print(json.dumps(result));return 0
     except Exception as error:
+        progress(progress.percent, 'error')
         if not args.prepare_only:
             publish_metadata(args.game_root,{'mode':0,'team':args.team,'slot':args.slot})
         log = args.game_root/'ModCarrerMode/logs/frontend_stadium_prepare.log'

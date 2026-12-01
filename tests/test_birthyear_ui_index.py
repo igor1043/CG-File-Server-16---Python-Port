@@ -13,22 +13,31 @@ import unittest
 ROOT = Path(__file__).resolve().parents[1]
 HELPER = ROOT / "tools/birthyear_ui/Enable-BirthyearUI.ps1"
 TARGET = "data/ui/game/screens/virtualpro/vpro_proinfo.big"
+PLAYER_UI = [
+    TARGET,
+    "data/ui/game/screens/virtualpro/vpro_hub.big",
+    "data/ui/game/components/careercomponents/careerhubwidget.big",
+    "data/ui/game/screens/career/careerhubsummary.big",
+]
 PAYLOAD = Path(os.environ.get("FIFA_BIRTHYEAR_PAYLOAD", r"U:\mods\FIFA Friends V12\ModCarrerMode\mods\career_birthdate_2006\payload\vpro_proinfo.big"))
 SHELL = shutil.which("pwsh") or shutil.which("powershell")
 
 
-def fixture(root, target_index=1, stem="data_front_end_extra"):
-    names = ["data/ui/other.big", TARGET, "data/ui/unrelated.big"]
-    names[1], names[target_index] = names[target_index], names[1]
+def fixture(root, target_index=1, stem="data_front_end_extra", names=None):
+    if names is None:
+        names = ["data/ui/other.big", TARGET, "data/ui/unrelated.big"]
+        names[1], names[target_index] = names[target_index], names[1]
     body = bytearray()
     records = []
     for i, name in enumerate(names):
         offset, size = 512 + i * 32, 16
         body.extend(struct.pack(">II", offset, size) + name.encode() + b"\0")
         records.append(struct.pack(">IIIQ", offset, size, i, 0x123456789ABCDE00 + i))
-    big = bytearray(b"BIG4" + struct.pack("<I", 608) + struct.pack(">II", 3, 16 + len(body)) + body)
-    big.extend(bytes(608 - len(big)))
-    bh = bytearray(b"ViV4" + struct.pack("<I", 76) + struct.pack(">II", 3, 76) + b"".join(records))
+    size = 512 + len(names)*32
+    index_size = 16 + len(names)*20
+    big = bytearray(b"BIG4" + struct.pack("<I", size) + struct.pack(">II", len(names), 16 + len(body)) + body)
+    big.extend(bytes(size - len(big)))
+    bh = bytearray(b"ViV4" + struct.pack("<I", index_size) + struct.pack(">II", len(names), index_size) + b"".join(records))
     (root / (stem + ".big")).write_bytes(big)
     index = root / (stem + ".bh")
     index.write_bytes(bh)
@@ -130,6 +139,21 @@ class BirthyearUiIndexTests(unittest.TestCase):
         second.write_bytes(b"broken")
         self.run_helper(success=False)
         self.assertEqual(first.read_bytes(), before)
+
+    def test_player_career_activates_only_its_four_ui_entries(self):
+        repo = ROOT.parents[1]
+        for relative in PLAYER_UI[:2]:
+            dest = self.root / relative
+            shutil.copyfile(repo / relative, dest)
+        index, _ = fixture(self.root, names=['data/ui/other.big', *PLAYER_UI])
+        before = bytearray(index.read_bytes())
+        for i in range(1, 5):
+            start = 28+i*20
+            before[start:start+8] = bytes(8)
+        result = self.run_helper("-IncludeCareerHeaders")
+        self.assertEqual(result["Changed"], 1)
+        self.assertEqual(index.read_bytes(), before)
+        self.assertEqual(self.run_helper("-IncludeCareerHeaders")["Changed"], 0)
 
 
 if __name__ == "__main__":

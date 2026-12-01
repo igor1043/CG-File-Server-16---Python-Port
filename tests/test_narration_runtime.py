@@ -7,6 +7,10 @@ from server16_py.narration_runtime import NarrationRuntime
 
 
 class NarrationRuntimeTests(unittest.TestCase):
+    def setUp(self):
+        gate=patch('server16_py.NARRATION_PICKER_AVAILABLE',True)
+        gate.start();self.addCleanup(gate.stop)
+
     def runtime(self):
         runtime=NarrationRuntime.__new__(NarrationRuntime)
         runtime.app=SimpleNamespace(base_dir=Path('.'),memory=SimpleNamespace(is_open=lambda:True),_resolve_fifa_pid=lambda:123,log=Mock())

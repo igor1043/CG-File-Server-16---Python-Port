@@ -63,6 +63,26 @@ class NativeCleanupTests(unittest.TestCase):
         self.assertFalse(self.worker.pulse());self.assertTrue(self.worker.pending)
         self.assertEqual(live.read_bytes(),b'Server model')
 
+    def test_return_to_native_assets_restores_shared_entrance_cameras(self):
+        for slot in ('176', '261'):
+            self.file(f'FSW/bcdata/camera/bcstadiumcams_{slot}.dat', f'fallback {slot}'.encode())
+            self.file(f'data/bcdata/camera/bcstadiumcams_{slot}.dat', b'stadium pack camera')
+        self.worker.request()
+        self.hub()
+        self.assertTrue(self.worker.pulse())
+        for slot in ('176', '261'):
+            live = self.root/f'data/bcdata/camera/bcstadiumcams_{slot}.dat'
+            self.assertEqual(live.read_bytes(), f'fallback {slot}'.encode())
+
+    def test_native_cleanup_keeps_cameras_with_missing_or_empty_backups(self):
+        existing = [self.file(f'data/bcdata/camera/bcstadiumcams_{slot}.dat', f'camera {slot}'.encode())
+                    for slot in ('176', '261')]
+        self.file('FSW/bcdata/camera/bcstadiumcams_261.dat', b'')
+        self.worker.request()
+        self.hub()
+        self.assertTrue(self.worker.pulse())
+        self.assertEqual([path.read_bytes() for path in existing], [b'camera 176', b'camera 261'])
+
     def test_generation_change_does_not_publish_a_plan_from_previous_fixture(self):
         self.file('FSW/ScoreBoard/test.big',b'Native scoreboard')
         live=self.file('data/ui/game/test.big',b'Competition scoreboard')
@@ -100,7 +120,7 @@ class NativeCleanupTests(unittest.TestCase):
         from server16_py.stadium_runtime import StadiumRuntime
         self.app.lastpagename='game/screens/playNow/KickOffHub';self.app._stadium_fixture_entered=False
         self.app.HID='1';self.app.AID='2';self.app._manual_stadium_override=None
-        self.app.settings_ini=SimpleNamespace(key_exists=lambda *a:False)
+        self.app.settings_ini=SimpleNamespace(key_exists=lambda *a:False,read=lambda *a:"")
         self.app.TOURROUNDID='0';self.app.TOURNAME='0';self.app._stadium_assets_native=False
         for name in ('_hide_stadium_loading_modal','_set_progress','_restore_native_runtime_assets'):setattr(self.app,name,Mock())
         self.app.memory=Mock();runtime=StadiumRuntime(self.app)
