@@ -11,6 +11,31 @@ struct NativeContext {
   if(candidate&&SUCCEEDED(candidate->QueryInterface(__uuidof(ID3D11DeviceContext4),reinterpret_cast<void**>(owner.GetAddressOf()))))value=owner.Get();
  }
 };
+
+
+// Use the context's factory as the cache identity as well as the drawing
+// factory. A swapchain proxy and its native device represent the same GPU.
+struct NativeDevice {
+ Microsoft::WRL::ComPtr<ID3D11Device> value;
+ explicit NativeDevice(ID3D11Device* candidate){
+  if(!candidate)return;
+  Microsoft::WRL::ComPtr<ID3D11DeviceContext> context;candidate->GetImmediateContext(&context);
+  if(context){NativeContext native(context.Get());native.value->GetDevice(&value);}
+  if(!value)value=candidate;
+ }
+};
+
+// Both pointers own a reference (as returned by GetDevice/GetImmediateContext).
+// Resolve the context AND resource factory together. A native state swap with
+// draws through an old ReShade wrapper corrupts its cached depth-view binding.
+inline void useNativeDeviceContext(ID3D11Device*& device,ID3D11DeviceContext*& context){
+ if(!context)return;
+ NativeContext native(context);
+ ID3D11Device* owner=nullptr;native.value->GetDevice(&owner);if(!owner)return;
+ native.value->AddRef();context->Release();if(device)device->Release();
+ context=native.value;device=owner;
+}
+
 // The UI owns a complete D3D11 state object. Restoring the game's state does
 // not replay individual IA bindings through animation/material interception.
 struct UiPipelineState {

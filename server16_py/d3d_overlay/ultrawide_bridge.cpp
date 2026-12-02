@@ -347,7 +347,7 @@ void ultrawide_present(IDXGISwapChain *sc) {
     ID3D11Device *device=nullptr;ID3D11DeviceContext *ctx=nullptr;
     if(FAILED(sc->GetDevice(__uuidof(ID3D11Device),(void**)&device)))return;
     device->GetImmediateContext(&ctx);device->Release();
-    if(ctx){if(!install_context(ctx))ready=false;else varReplay.present(ctx,sc,now);ctx->Release();}
+    if(ctx){clubgfx::NativeContext native(ctx);if(!install_context(native.value))ready=false;else varReplay.present(native.value,sc,now);ctx->Release();}
     ID3D11Resource *buffer=nullptr;
     if(SUCCEEDED(sc->GetBuffer(0,__uuidof(ID3D11Resource),(void**)&buffer))) {
         // Do not retain the swapchain buffer: that would block ResizeBuffers.
